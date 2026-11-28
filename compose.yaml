@@ -1,0 +1,23 @@
+# Tool containers for development. Nothing here runs the application.
+# Use through ./dev (added next); see docs/dev/ once it exists.
+
+services:
+  dotnet:
+    image: mcr.microsoft.com/dotnet/sdk:11.0
+    working_dir: /work
+    volumes:
+      - .:/work
+      - nuget-cache:/root/.nuget/packages
+    environment:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+    entrypoint: ["dotnet"]
+
+  buf:
+    image: bufbuild/buf:1.75
+    working_dir: /work
+    volumes:
+      - .:/work
+
+volumes:
+  nuget-cache:
