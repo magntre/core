@@ -1,0 +1,24 @@
+# Architecture Decision Records
+
+One ADR per architectural decision, so decisions are not relitigated. An
+ADR is immutable once accepted: to change a decision, write a new ADR that
+supersedes it and update the old one's status line.
+
+## Format
+
+File name: `NNNN-short-title.md`, numbered in order.
+
+```
+# NNNN: Title
+
+Status: proposed | accepted (date) | superseded by NNNN
+
+## Context
+## Decision
+## Consequences
+## Alternatives considered
+```
+
+## Index
+
+- [0001](0001-target-dotnet-11.md): Target .NET 11
