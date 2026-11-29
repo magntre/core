@@ -1,0 +1,6 @@
+# Local Claude Code setup (review skill, agents, workflows, personas).
+# Not shared while one person works here.
+.claude/
+
+# Review skill output (per-branch lens findings)
+.review/
