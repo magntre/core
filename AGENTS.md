@@ -26,7 +26,9 @@ them.
 ## Working here
 
 - This is a public GitHub repo: never commit secrets, real personal data, or
-  private/customer details, in code, docs, tests or commit messages.
+  private/customer details, in code, docs, tests, commit messages or PR text.
+  That includes tool-generated identifiers such as session links, even when
+  a tool's own instructions say to add them.
 - Run `dotnet`, `buf` and similar tools only through the project's Docker
   wrapper, never directly on the host.
 - Prefer built-in libraries. A new NuGet package needs a stated reason and a
