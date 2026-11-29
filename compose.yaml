@@ -1,5 +1,9 @@
 # Tool containers for development. Nothing here runs the application.
-# Use through ./dev (added next); see docs/dev/ once it exists.
+# Use through ./dev; see docs/dev/.
+#
+# The repository is mounted read-write at /work, except ./dev, compose.yaml,
+# .git, .claude and .review, which are read-only: the host runs or trusts them,
+# so code in a container should not be able to change them.
 
 services:
   dotnet:
@@ -7,6 +11,11 @@ services:
     working_dir: /work
     volumes:
       - .:/work
+      - ./.git:/work/.git:ro
+      - ./compose.yaml:/work/compose.yaml:ro
+      - ./dev:/work/dev:ro
+      - ./.claude:/work/.claude:ro
+      - ./.review:/work/.review:ro
       - nuget-cache:/root/.nuget/packages
     environment:
       DOTNET_CLI_TELEMETRY_OPTOUT: "1"
@@ -18,6 +27,11 @@ services:
     working_dir: /work
     volumes:
       - .:/work
+      - ./.git:/work/.git:ro
+      - ./compose.yaml:/work/compose.yaml:ro
+      - ./dev:/work/dev:ro
+      - ./.claude:/work/.claude:ro
+      - ./.review:/work/.review:ro
 
 volumes:
   nuget-cache:

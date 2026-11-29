@@ -1,0 +1,32 @@
+#!/bin/sh
+# ./dev: runs the project's tool containers (see compose.yaml and docs/dev/).
+#
+#   ./dev dotnet <args...>   the .NET SDK, for example: ./dev dotnet build
+#   ./dev buf <args...>      buf, for example: ./dev buf lint
+#
+# The tool is a service name from compose.yaml. Arguments and the exit code
+# pass through unchanged. Paths in arguments are relative to the repository
+# root, whatever directory this is run from.
+set -eu
+
+root=$(cd "$(dirname "$0")" && pwd)
+
+if [ $# -eq 0 ]; then
+  echo "usage: ./dev <tool> [args...]   (tools: the services in compose.yaml, dotnet and buf)" >&2
+  exit 2
+fi
+
+# Options of docker compose run (volumes, user, entrypoint) must not come in
+# through the first argument, which is the tool.
+case "$1" in
+  -*)
+    echo "dev: the first argument must be a tool name, not an option: $1" >&2
+    exit 2
+    ;;
+esac
+
+# compose.yaml mounts these two local folders read-only. They are created
+# first so that the protection also holds in a fresh clone. The compose file is
+# named explicitly so that no compose.override.yaml is picked up.
+mkdir -p "$root/.claude" "$root/.review"
+exec docker compose -f "$root/compose.yaml" run --rm "$@"
