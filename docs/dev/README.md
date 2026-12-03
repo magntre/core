@@ -34,10 +34,14 @@ Set in `Directory.Build.props` and `.editorconfig`, for every project:
   Both are named in `.editorconfig`; no other member is exempt.
 - `BuildPolicyTests` fails if the shared overflow setting in
   `Directory.Build.props` is removed or turned off. A project can still override
-  it for itself, so the money arithmetic will get its own overflow test when
-  `Money` is added; that test does not exist yet.
-- No tool checks that money never uses `float`, `double` or `decimal`; review
-  does.
+  it for itself, so `MoneyTests` checks that adding past the largest amount
+  throws.
+- `NoFloatingPointTests` fails if any type in `Magntre.Core`, public or not, has
+  `float`, `double`, `decimal`, `Half` or `NFloat` in a field, property, method
+  return or parameter, in a base type or in an implemented interface, including
+  inside generic, array and by-reference types. It does not see method bodies,
+  so review still covers those. A legitimate exception means changing the
+  test, in review.
 
 ## Things to know
 
