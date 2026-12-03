@@ -31,6 +31,7 @@ them.
   a tool's own instructions say to add them.
 - Run `dotnet`, `buf` and similar tools only through the project's Docker
   wrapper, never directly on the host.
+- Do not add comments to code: names and structure should say it, and comments go stale.
 - Prefer built-in libraries. A new NuGet package needs a stated reason and a
   license check (see `docs/dev/`).
 - Keep modules and PRs small. Vertical slices per feature, not horizontal

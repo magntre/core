@@ -2,9 +2,16 @@
 
 Tools run in containers, never directly on the host. Use `./dev`:
 
-    ./dev dotnet build
-    ./dev dotnet test
+    ./dev dotnet restore --locked-mode
+    ./dev dotnet build --no-restore
+    ./dev dotnet test --solution Magntre.Core.slnx --no-restore --minimum-expected-tests 20
     ./dev buf lint
+
+The tests run in Microsoft.Testing.Platform mode (set in `global.json`, see
+ADR 0002). `--locked-mode` makes restore fail when `packages.lock.json` is out
+of date. `--minimum-expected-tests` makes the run fail when fewer tests ran than
+expected, so a run that finds no tests cannot pass; raise the number when tests
+are added. Package licenses are recorded in [licenses.md](licenses.md).
 
 `./dev <tool> [args...]` runs the `dotnet` or `buf` service from `compose.yaml`
 with `docker compose run --rm`. Arguments and the exit code pass through
