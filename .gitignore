@@ -4,3 +4,8 @@
 
 # Review skill output (per-branch lens findings)
 .review/
+
+# .NET build output
+bin/
+obj/
+TestResults/
