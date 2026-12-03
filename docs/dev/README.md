@@ -4,18 +4,40 @@ Tools run in containers, never directly on the host. Use `./dev`:
 
     ./dev dotnet restore --locked-mode
     ./dev dotnet build --no-restore
-    ./dev dotnet test --solution Magntre.Core.slnx --no-restore --minimum-expected-tests 20
+    ./dev dotnet test --solution Magntre.Core.slnx --no-restore
     ./dev buf lint
 
 The tests run in Microsoft.Testing.Platform mode (set in `global.json`, see
 ADR 0002). `--locked-mode` makes restore fail when `packages.lock.json` is out
-of date. `--minimum-expected-tests` makes the run fail when fewer tests ran than
-expected, so a run that finds no tests cannot pass; raise the number when tests
-are added. Package licenses are recorded in [licenses.md](licenses.md).
+of date. A test run that finds no tests fails. Package licenses are recorded in
+[licenses.md](licenses.md).
 
 `./dev <tool> [args...]` runs the `dotnet` or `buf` service from `compose.yaml`
 with `docker compose run --rm`. Arguments and the exit code pass through
 unchanged. Requirements: Docker with the Compose plugin.
+
+## Build policy
+
+Set in `Directory.Build.props` and `.editorconfig`, for every project:
+
+- Warnings are errors, including the .NET analyzers at `latest-recommended` and
+  the code style rules in `.editorconfig` (`EnforceCodeStyleInBuild`).
+- Integer arithmetic in this repository's own code is checked: overflow throws
+  instead of wrapping. This matters for money kept as `long` minor units.
+  Framework code keeps its own behaviour.
+- NuGet audit checks every package, transitive ones included, against the known
+  vulnerability list at restore, so a vulnerable version fails the build. It
+  needs network access to nuget.org.
+- Test projects may use underscores in test names (CA1707 is off under `tests/`).
+- Calls to `CurrencyCode.Parse(string)` and `CurrencyCode.TryParse(string, out
+  CurrencyCode)` are exempt from CA1305, because the type ignores the culture.
+  Both are named in `.editorconfig`; no other member is exempt.
+- `BuildPolicyTests` fails if the shared overflow setting in
+  `Directory.Build.props` is removed or turned off. A project can still override
+  it for itself, so the money arithmetic will get its own overflow test when
+  `Money` is added; that test does not exist yet.
+- No tool checks that money never uses `float`, `double` or `decimal`; review
+  does.
 
 ## Things to know
 
