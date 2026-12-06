@@ -16,6 +16,23 @@ of date. A test run that finds no tests fails. Package licenses are recorded in
 with `docker compose run --rm`. Arguments and the exit code pass through
 unchanged. Requirements: Docker with the Compose plugin.
 
+`./dev buf lint` fails while the repository has no `.proto` files, so it is not
+part of CI yet.
+
+## CI
+
+`.github/workflows/ci.yml` runs on every pull request and on every push to
+`main`: locked restore, build and test, all through `./dev`, so CI uses the
+same container image tags as a local run. The tags are not pinned by digest, so
+a new upstream build can make CI and a local run differ. The workflow has
+read-only permissions and no secrets, and `actions/checkout` is pinned to a
+commit in `ci.yml`. Change that pin deliberately.
+
+The job is named `build`. Requiring it before a pull request can merge is a
+branch protection setting in GitHub, not part of this repository. Every run
+downloads the NuGet packages and the container images again, so runs are slower
+than local ones.
+
 ## Build policy
 
 Set in `Directory.Build.props` and `.editorconfig`, for every project:
