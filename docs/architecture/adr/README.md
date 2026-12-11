@@ -24,3 +24,4 @@ Status: proposed | accepted (date) | superseded by NNNN
 - [0001](0001-target-dotnet-11.md): Target .NET 11
 - [0002](0002-xunit-v3-testing-platform.md): xUnit v3 in Microsoft.Testing.Platform mode
 - [0003](0003-amounts-are-never-negative.md): Amounts are never negative; direction is a debit or credit side
+- [0004](0004-journal-entries-balance-per-currency.md): A journal entry balances in each currency and is rejected with a reason

@@ -1,6 +1,6 @@
 # 0003: Amounts are never negative; direction is a debit or credit side
 
-Status: proposed
+Status: accepted (2026-12-03)
 
 ## Context
 
