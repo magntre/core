@@ -27,3 +27,6 @@ dotnet_code_quality.CA1305.excluded_symbol_names = M:Magntre.Core.CurrencyCode.P
 
 [tests/**.cs]
 dotnet_diagnostic.CA1707.severity = none
+
+[src/Magntre.Core.Persistence/Migrations/*.cs]
+dotnet_diagnostic.CA1707.severity = none

@@ -25,7 +25,10 @@ package that brings them in.
 |---|---|---|---|
 | `xunit.v3` | 4.0.3 | Apache-2.0 | Test framework, see ADR 0002 |
 | `Microsoft.EntityFrameworkCore` | 11.0.1 | MIT | Database access with a global query filter and migrations, see ADR 0005 |
+| `Microsoft.EntityFrameworkCore.Relational` | 11.0.1 | MIT | Named directly so that the persistence project and the projects that use it resolve the same version, which the Design package would otherwise raise for the first only |
+| `Microsoft.EntityFrameworkCore.Design` | 11.0.1 | MIT | Design-time only (`PrivateAssets="all"`): `dotnet ef` builds migrations from the model, see ADR 0007 |
 | `Npgsql.EntityFrameworkCore.PostgreSQL` | 11.0.0 | PostgreSQL | The EF Core provider for Postgres, see ADR 0005 |
+| `dotnet-ef` (tool, `.config/dotnet-tools.json`) | 11.0.1 | MIT | Scaffolds migrations, run only through `./dev`; its version matches the Design package |
 
 Transitive packages of `xunit.v3` (all checked in the `.nuspec`):
 
@@ -43,9 +46,22 @@ Transitive packages of the two database packages (all checked in the `.nuspec`):
 | Package | Version | License |
 |---|---|---|
 | `Microsoft.EntityFrameworkCore.Abstractions`, `Microsoft.EntityFrameworkCore.Analyzers` | 11.0.1 | MIT |
-| `Microsoft.EntityFrameworkCore.Relational` | 11.0.0 | MIT |
 | `Microsoft.Extensions.Caching.Memory`, `Microsoft.Extensions.DependencyInjection`, `Microsoft.Extensions.Logging` | 11.0.1 | MIT |
 | `Npgsql` | 11.0.0 | PostgreSQL |
+
+Transitive packages of `Microsoft.EntityFrameworkCore.Design`, which never reach the server or the other projects (all checked in the `.nuspec`):
+
+| Package | Version | License |
+|---|---|---|
+| `Humanizer.Core` | 3.0.10 | MIT |
+| `Microsoft.Build.Framework`, `Microsoft.NET.StringTools` | 18.9.6 | MIT |
+| `Microsoft.CodeAnalysis.Analyzers` | 5.9.0-1.26328.17 | MIT |
+| `Microsoft.CodeAnalysis.Common`, `Microsoft.CodeAnalysis.CSharp`, `Microsoft.CodeAnalysis.CSharp.Workspaces`, `Microsoft.CodeAnalysis.Workspaces.Common`, `Microsoft.CodeAnalysis.Workspaces.MSBuild` | 5.9.0 | MIT |
+| `Microsoft.Extensions.DependencyModel` | 11.0.1 | MIT |
+| `Microsoft.VisualStudio.SolutionPersistence` | 1.0.52 | MIT |
+| `Mono.TextTemplating` | 3.0.0 | MIT |
+| `System.CodeDom` | 6.0.0 | MIT |
+| `System.Composition`, `.AttributedModel`, `.Convention`, `.Hosting`, `.Runtime`, `.TypedParts` | 10.0.1 | MIT |
 
 ## Telemetry
 

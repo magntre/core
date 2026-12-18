@@ -15,7 +15,7 @@ public class DatabaseConnectionTests
             string.IsNullOrWhiteSpace(connectionString),
             $"{ConnectionVariable} is not set. Run the database tests with ./dev dotnet-db.");
         var options = new DbContextOptionsBuilder<CoreDbContext>().UseNpgsql(connectionString).Options;
-        await using var context = new CoreDbContext(options);
+        await using var context = new CoreDbContext(options, tenant: null);
         var connection = (NpgsqlConnection)context.Database.GetDbConnection();
 
         await connection.OpenAsync(TestContext.Current.CancellationToken);

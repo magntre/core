@@ -19,6 +19,7 @@ services:
       - ./.claude:/work/.claude:ro
       - ./.review:/work/.review:ro
       - nuget-cache:/root/.nuget/packages
+      - dotnet-home:/root/.dotnet
     environment:
       DOTNET_CLI_TELEMETRY_OPTOUT: "1"
       TESTINGPLATFORM_TELEMETRY_OPTOUT: "1"
@@ -65,3 +66,4 @@ networks:
 
 volumes:
   nuget-cache:
+  dotnet-home:
