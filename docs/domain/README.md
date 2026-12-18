@@ -38,6 +38,18 @@ entries yet.
 - A rejection carries a reason from a fixed list, and the currency where one
   applies. It never carries an amount or an account. See ADR 0004.
 
+## Tenant and ledger
+
+- A tenant ID and a ledger ID are never the empty UUID. A ledger has an ID, its
+  tenant and the time it was created, and nothing else yet: no name, since the
+  core holds no personal data. The core does not store tenants; it only sees the
+  tenant ID that the caller's verified credential carries; how a credential is
+  verified and looked up is not decided (ADR 0005).
+- The ledger table is keyed by tenant and ledger together, and its rows are
+  visible to a transaction only when the tenant setting names their tenant. The
+  database raises when the setting is missing, so a forgotten setting is an
+  error and never an empty result for a table that holds rows (ADR 0008).
+
 ## Stored journal data
 
 From the 0.1 release (ADR 0006):

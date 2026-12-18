@@ -11,7 +11,7 @@ File name: `NNNN-short-title.md`, numbered in order.
 ```
 # NNNN: Title
 
-Status: proposed | accepted (date) | accepted (date), partly superseded by NNNN (what) | superseded by NNNN
+Status: proposed | accepted (date) | accepted (date), partly superseded by NNNN (what), repeated for each | superseded by NNNN
 
 ## Context
 ## Decision
@@ -28,3 +28,4 @@ Status: proposed | accepted (date) | accepted (date), partly superseded by NNNN 
 - [0005](0005-postgres-persistence-with-two-layers-of-tenant-isolation.md): Postgres persistence, tenant isolation in two layers, entry identity
 - [0006](0006-additive-within-a-major-for-the-schema-and-proto.md): Within a major version, the schema and `/proto` only grow
 - [0007](0007-migrations-run-as-a-one-off-command-with-a-strict-schema-lock.md): Migrations run as a one-off command, and the server refuses a schema that does not match
+- [0008](0008-the-database-raises-when-the-tenant-setting-is-missing.md): The database raises when the tenant setting is missing

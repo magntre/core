@@ -6,6 +6,8 @@ Tools run in containers, never directly on the host. Use `./dev`:
     ./dev dotnet build --no-restore
     ./dev dotnet-db test --solution Magntre.Core.slnx --no-restore
     ./dev buf lint
+    ./dev dotnet tool restore
+    ./dev dotnet ef migrations add <Name> --project src/Magntre.Core.Persistence --output-dir Migrations
 
 The tests run in Microsoft.Testing.Platform mode (set in `global.json`, see
 ADR 0002). `--locked-mode` makes restore fail when `packages.lock.json` is out
@@ -35,6 +37,11 @@ than local ones.
 
 ## Database tests
 
+Tests are unit tests wherever that is possible. A test that connects to Postgres
+is the last resort, for what no other test can show: row-level security,
+triggers, grants, constraints and the catalog. Logic that can be reached without
+a connection gets a unit test, even when the database also enforces it.
+
 Tests that need Postgres run with `./dev dotnet-db`, which is the `dotnet`
 service plus a `postgres` service (Postgres 19) from `compose.yaml`. The tool
 waits until Postgres is healthy, so the first run is slower and later runs are
@@ -53,14 +60,49 @@ start Postgres.
   missing, so a run without a database cannot pass.
 - The image creates `postgres` as a superuser, and a superuser ignores
   row-level security. A test of tenant isolation or of a role's rights connects
-  as the server role and never as `postgres`.
-- Test classes run in parallel (ADR 0002), so a class that writes creates its
-  own throwaway database, with a unique name, and never shares one. How the
-  databases are made cheaply (a clone of a template that has the schema
-  applied, or a schema per class) is decided with the first test that writes,
-  and measured against the time limit below.
+  as the server role and never as `postgres`, except the one test that shows the
+  query filter alone (ADR 0005), which needs a connection that row-level
+  security does not apply to and asserts that the connection is a superuser.
+- Test classes run in parallel (ADR 0002), so a class that writes uses its own
+  throwaway database, with a unique name, and never shares one. `TestCluster`
+  (an assembly fixture) creates the roles `magntre_migrator` and
+  `magntre_server` if they are missing, makes one template database owned by
+  the migration role, and builds the schema in it once with EF's `Migrate`,
+  connected as that role. Each test class then clones the template
+  (`ClonedDatabase`), which takes milliseconds, and drops its clone at the end.
+  The two roles are what ADR 0007 names, but these test roles are created here
+  and are not the operator's setup. A test never changes them; a test that needs
+  a role the shared ones are not creates its own throwaway role.
 - The whole CI run is meant to finish within two minutes, so a database test
   must be cheap to set up.
+
+## Migrations
+
+Each pull request that changes the model adds a migration (ADR 0007, still proposed until the schema lock lands). They are
+scaffolded with the `dotnet-ef` tool pinned in `.config/dotnet-tools.json`,
+which runs only through `./dev`: run `./dev dotnet tool restore` once (each `./dev` run is a fresh container, so
+the `dotnet-home` volume keeps the tool restore between runs), then `ef migrations add`. The tool's
+version matches the `Microsoft.EntityFrameworkCore.Design` package, which is
+design-time only and never reaches the server.
+
+- The `dotnet-ef` tool is a development tool. Its own packages are outside the
+  lock files and NuGet audit, and it never runs in CI or in the server.
+- Edit the scaffolded migration by hand to add what EF cannot model (policies,
+  functions, grants), and remove its `Down` method: there is no schema downgrade
+  (ADR 0007).
+- Generated migration class names contain underscores, so `CA1707` is off for
+  files under `Migrations/` only, in `.editorconfig`. Everything else in them is
+  still analysed.
+- `ModelTests` fails when the model has a change that no migration covers, and
+  `SchemaCatalogTests` checks the database the migrations build: forced
+  row-level security and a tenant policy on every table, no `SECURITY DEFINER`
+  function, the server role's exact privileges, and that it owns nothing and is a
+  member of no other role. A new table is covered by these without a new test; a
+  new privilege for the server role is a deliberate change to the allow-list in
+  `ServerRole_HasExactlyTheAllowedTablePrivileges`.
+- EF skips the transaction for a `SaveChanges` that runs a single statement, and
+  then no tenant is set and the database raises. Persistence code always opens
+  its own transaction, as `LedgerStore` does.
 
 ## Build policy
 
