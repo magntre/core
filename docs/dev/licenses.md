@@ -24,6 +24,8 @@ package that brings them in.
 | Package | Version | License | Why |
 |---|---|---|---|
 | `xunit.v3` | 4.0.3 | Apache-2.0 | Test framework, see ADR 0002 |
+| `Microsoft.EntityFrameworkCore` | 11.0.1 | MIT | Database access with a global query filter and migrations, see ADR 0005 |
+| `Npgsql.EntityFrameworkCore.PostgreSQL` | 11.0.0 | PostgreSQL | The EF Core provider for Postgres, see ADR 0005 |
 
 Transitive packages of `xunit.v3` (all checked in the `.nuspec`):
 
@@ -35,6 +37,15 @@ Transitive packages of `xunit.v3` (all checked in the `.nuspec`):
 | `Microsoft.ApplicationInsights` | 2.23.0 | MIT |
 | `Microsoft.Bcl.AsyncInterfaces` | 6.0.0 | MIT |
 | `Microsoft.Win32.Registry`, `System.Security.AccessControl` | 5.0.0, 6.0.1 | MIT |
+
+Transitive packages of the two database packages (all checked in the `.nuspec`):
+
+| Package | Version | License |
+|---|---|---|
+| `Microsoft.EntityFrameworkCore.Abstractions`, `Microsoft.EntityFrameworkCore.Analyzers` | 11.0.1 | MIT |
+| `Microsoft.EntityFrameworkCore.Relational` | 11.0.0 | MIT |
+| `Microsoft.Extensions.Caching.Memory`, `Microsoft.Extensions.DependencyInjection`, `Microsoft.Extensions.Logging` | 11.0.1 | MIT |
+| `Npgsql` | 11.0.0 | PostgreSQL |
 
 ## Telemetry
 

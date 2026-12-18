@@ -11,6 +11,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Magntre.Core\Magntre.Core.csproj" />
+    <ProjectReference Include="..\..\src\Magntre.Core.Persistence\Magntre.Core.Persistence.csproj" />
   </ItemGroup>
 
   <ItemGroup>
