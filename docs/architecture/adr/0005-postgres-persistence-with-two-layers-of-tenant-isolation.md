@@ -1,6 +1,7 @@
 # 0005: Postgres persistence, tenant isolation in two layers, entry identity
 
-Status: accepted (2026-12-19)
+Status: accepted (2026-12-19), partly superseded by 0006 (the remark that loosening
+the repeat comparison breaks no plugin)
 
 ## Context
 

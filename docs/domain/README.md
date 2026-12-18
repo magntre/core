@@ -38,6 +38,20 @@ entries yet.
 - A rejection carries a reason from a fixed list, and the currency where one
   applies. It never carries an amount or an account. See ADR 0004.
 
+## Stored journal data
+
+From the 0.1 release (ADR 0006):
+
+- Stored journal data is not edited. A retype, a rewrite or a drop needs its own
+  ADR and is allowed only in a major version (from 1.0 the first version number
+  changes, before 1.0 the second). It may change how a value is stored, never
+  change or lose the value.
+- A booked fact is a stored value that an entry or a line records, or that the
+  comparison between a repeat and a conflict reads. A corrected value is posted as
+  new entries that reverse the old ones, and how the core identifies such an entry
+  is not decided (ADR 0006). A drop is allowed only for something that is not a
+  booked fact.
+
 ## Currency code
 
 - A currency code is exactly three uppercase ASCII letters (`USD`, `NZD`). The
