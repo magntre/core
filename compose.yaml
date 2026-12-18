@@ -1,4 +1,6 @@
-# Tool containers for development. Nothing here runs the application.
+# Tool containers for development. Nothing here runs the application, and the
+# postgres service is a throwaway database for tests: it has no password, no
+# published port and no persistent data, so it is for development only.
 # Use through ./dev; see docs/dev/.
 #
 # The repository is mounted read-write at /work, except ./dev, compose.yaml,
@@ -23,6 +25,29 @@ services:
       DOTNET_NOLOGO: "1"
     entrypoint: ["dotnet"]
 
+  dotnet-db:
+    extends:
+      service: dotnet
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [default, db]
+    environment:
+      MAGNTRE_TEST_DATABASE: Host=postgres;Username=postgres;Database=postgres
+
+  postgres:
+    image: postgres:19.0
+    environment:
+      POSTGRES_HOST_AUTH_METHOD: trust
+    tmpfs:
+      - /var/lib/postgresql:size=1g
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+      interval: 1s
+      timeout: 3s
+      retries: 30
+    networks: [db]
+
   buf:
     image: bufbuild/buf:1.75
     working_dir: /work
@@ -33,6 +58,10 @@ services:
       - ./dev:/work/dev:ro
       - ./.claude:/work/.claude:ro
       - ./.review:/work/.review:ro
+
+networks:
+  db:
+    internal: true
 
 volumes:
   nuget-cache:

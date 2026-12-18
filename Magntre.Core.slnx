@@ -1,8 +1,10 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/Magntre.Core/Magntre.Core.csproj" />
+    <Project Path="src/Magntre.Core.Persistence/Magntre.Core.Persistence.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Magntre.Core.Tests/Magntre.Core.Tests.csproj" />
+    <Project Path="tests/Magntre.Core.Persistence.Tests/Magntre.Core.Persistence.Tests.csproj" />
   </Folder>
 </Solution>

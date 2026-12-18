@@ -1,8 +1,10 @@
 #!/bin/sh
 # ./dev: runs the project's tool containers (see compose.yaml and docs/dev/).
 #
-#   ./dev dotnet <args...>   the .NET SDK, for example: ./dev dotnet build
-#   ./dev buf <args...>      buf, for example: ./dev buf lint
+#   ./dev dotnet <args...>     the .NET SDK, for example: ./dev dotnet build
+#   ./dev dotnet-db <args...>  the .NET SDK with a Postgres to test against,
+#                              for example: ./dev dotnet-db test
+#   ./dev buf <args...>        buf, for example: ./dev buf lint
 #
 # The tool is a service name from compose.yaml. Arguments and the exit code
 # pass through unchanged. Paths in arguments are relative to the repository
@@ -12,7 +14,7 @@ set -eu
 root=$(cd "$(dirname "$0")" && pwd)
 
 if [ $# -eq 0 ]; then
-  echo "usage: ./dev <tool> [args...]   (tools: the services in compose.yaml, dotnet and buf)" >&2
+  echo "usage: ./dev <tool> [args...]   (tools: dotnet, dotnet-db and buf)" >&2
   exit 2
 fi
 

@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Runtime.InteropServices;
+using Magntre.Core.Persistence;
 
 namespace Magntre.Core.Tests;
 
@@ -15,19 +16,23 @@ public class NoFloatingPointTests
     private static readonly Type[] FloatingPointTypes =
         [typeof(float), typeof(double), typeof(decimal), typeof(Half), typeof(NFloat)];
 
+    private static readonly Assembly[] ScannedAssemblies =
+        [typeof(Money).Assembly, typeof(CoreDbContext).Assembly];
+
     [Fact]
-    public void TheScanCoversTheMoneyTypes()
+    public void TheScanCoversTheMoneyTypesAndThePersistenceTypes()
     {
-        var scanned = typeof(Money).Assembly.GetTypes();
+        var scanned = ScannedAssemblies.SelectMany(assembly => assembly.GetTypes()).ToList();
 
         Assert.Contains(typeof(Money), scanned);
         Assert.Contains(typeof(CurrencyCode), scanned);
+        Assert.Contains(typeof(CoreDbContext), scanned);
     }
 
     [Fact]
-    public void NoSignatureInTheCoreAssemblyUsesFloatingPoint()
+    public void NoSignatureInTheCoreAssembliesUsesFloatingPoint()
     {
-        var violations = typeof(Money).Assembly.GetTypes()
+        var violations = ScannedAssemblies.SelectMany(assembly => assembly.GetTypes())
             .SelectMany(SignatureTypes)
             .Where(signature => MentionsFloatingPoint(signature.Type))
             .Select(signature => signature.Member)

@@ -1,6 +1,6 @@
 # 0005: Postgres persistence, tenant isolation in two layers, entry identity
 
-Status: proposed
+Status: accepted (2026-12-19)
 
 ## Context
 
