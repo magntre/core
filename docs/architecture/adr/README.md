@@ -25,3 +25,4 @@ Status: proposed | accepted (date) | superseded by NNNN
 - [0002](0002-xunit-v3-testing-platform.md): xUnit v3 in Microsoft.Testing.Platform mode
 - [0003](0003-amounts-are-never-negative.md): Amounts are never negative; direction is a debit or credit side
 - [0004](0004-journal-entries-balance-per-currency.md): A journal entry balances in each currency and is rejected with a reason
+- [0005](0005-postgres-persistence-with-two-layers-of-tenant-isolation.md): Postgres persistence, tenant isolation in two layers, entry identity
