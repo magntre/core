@@ -58,11 +58,30 @@ they are completed by hand: a module update until its row in
 version, an update of a generator until `gen/` is made again, and a Go image
 update until the `go` line of `go.mod` is edited.
 
+## Vulnerability scan
+
+    ./dev go tool govulncheck -show verbose -test ./...
+
+The scanner looks up the modules and the standard library in the Go team's
+database of advisories, which it reads from vuln.go.dev. A workflow of its own,
+`.github/workflows/vuln.yml`, runs it on every pull request and once a day on
+`main`. It is not a required check, so a new advisory blocks no merge.
+
+It exits with 3 when the code reaches a vulnerable symbol: update the module, or
+the Go release (see Pins). `-show verbose` also lists advisories that are not
+reached. Any other failure means the scan did not run, so run it again. While
+there is no fix, the maintainer opens an issue that names the advisory, and the
+run stays red.
+
+GitHub switches a schedule off after 60 days without activity in a public
+repository. It is switched on again in the Actions tab.
+
 ## CI
 
-CI has one job, `build`, which fetches `main` for the comparison above and runs
-`./dev check`. A run stays within two
-minutes. A change that adds noticeable time says why in its pull request.
+CI has two jobs. `build` is the required one: it fetches `main` for the
+comparison above and runs `./dev check`. `scan` is the vulnerability scan, which
+runs beside it. A run stays within two minutes. A change that adds noticeable
+time says why in its pull request.
 
 ## Testing
 
