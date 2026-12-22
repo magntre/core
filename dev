@@ -1,0 +1,19 @@
+#!/bin/sh
+set -eu
+
+root=$(cd "$(dirname "$0")" && pwd)
+
+if [ $# -eq 0 ]; then
+  echo "usage: ./dev <tool> [args...]   (tools: go and check)" >&2
+  exit 2
+fi
+
+case "$1" in
+  -*)
+    echo "dev: the first argument must be a tool name, not an option: $1" >&2
+    exit 2
+    ;;
+esac
+
+mkdir -p "$root/.claude" "$root/.review" "$root/.github"
+exec docker compose -f "$root/compose.yaml" run --rm "$@"
