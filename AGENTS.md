@@ -40,7 +40,7 @@ isn't in that list, it is a plugin.
   That includes tool-generated identifiers such as session links, even when
   a tool's own instructions say to add them.
 - Run `go`, `buf` and similar tools only through the project's Docker wrapper,
-  never directly on the host. The wrapper arrives with the repository scaffold.
+  never directly on the host: `./dev` (see `docs/dev/`).
 - Do not add comments to code: names and structure should say it, and comments
   go stale.
 - Keep tests and CI fast, because every contributor waits for them on every
@@ -63,3 +63,5 @@ isn't in that list, it is a plugin.
 Read the `README.md` in a folder before working in its area:
 
 - `docs/architecture/`: the ADRs. Before any design decision.
+- `docs/dev/`: tooling, CI, testing and module licenses. Before running tools,
+  adding a module or writing tests.

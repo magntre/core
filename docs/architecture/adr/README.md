@@ -24,4 +24,4 @@ Status: proposed | accepted (date) | accepted (date), partly superseded by NNNN 
 
 ## Index
 
-None yet. The first records the choice of Go.
+- [0001](0001-the-core-is-written-in-go.md): The core is written in Go
