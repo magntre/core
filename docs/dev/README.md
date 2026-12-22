@@ -3,15 +3,27 @@
 Tools run in containers, never directly on the host. Requirements: Docker with
 the Compose plugin.
 
-    ./dev check            format, module tidiness, vet, build and tests
+    ./dev check            format, proto lint, generated code, modules, vet, build and tests
     ./dev go test ./...    any go command
-    ./dev buf --version    any buf command
+    ./dev buf generate     any buf command
 
 `./dev <tool> [args...]` runs the `go`, `check` or `buf` service from
 `compose.yaml`, building its image first when a pin has changed. The repository
 is mounted read-write at `/work`, except `.git`, `.github`, `compose.yaml`,
 `dev`, `tools`, `.claude` and `.review`, which are read-only because the host
 runs or trusts them.
+
+## Generated code
+
+The API is in `proto/`, and the Go code made from it is committed in `gen/`, so
+that a Go plugin can import it and `go build` needs no `buf`. Nothing in `gen/`
+is edited by hand. After a change to a `.proto` file:
+
+    ./dev buf format -w
+    ./dev buf generate
+
+`./dev check` fails on a lint or format finding, and when `gen/` differs from
+what the proto files make. The generators are `tool` lines of `go.mod`.
 
 ## Pins
 
@@ -29,10 +41,11 @@ built are those of `go.mod`.
 ## Dependency updates
 
 Dependabot proposes new versions of modules, images and CI actions
-(`.github/dependabot.yml`). Two of its pull requests fail `./dev check` until
+(`.github/dependabot.yml`). Some of its pull requests fail `./dev check` until
 they are completed by hand: a module update until its row in
 [licenses.md](licenses.md) is edited, after reading the license at the new
-version, and a Go image update until the `go` line of `go.mod` is edited.
+version, an update of a generator until `gen/` is made again, and a Go image
+update until the `go` line of `go.mod` is edited.
 
 ## CI
 

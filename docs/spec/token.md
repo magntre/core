@@ -105,7 +105,7 @@ The core:
 - refuses to mint a token that would pass 8192 bytes.
 
 How a caller authenticates, the call that mints and its refusals are defined
-with the core's API.
+with the [core's API](api.md).
 
 The core and every verifier keep their clocks synchronised.
 
