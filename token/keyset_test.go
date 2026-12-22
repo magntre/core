@@ -34,6 +34,17 @@ func TestParseKeySetIgnoresKeysItCannotUse(t *testing.T) {
 	}
 }
 
+func TestKeySetAge(t *testing.T) {
+	fetched := time.Unix(testNow, 0)
+	set := keySet(t, fetched, jwk(testKey().PublicKey()))
+	if !set.usable(fetched.Add(10 * time.Minute)) {
+		t.Error("unusable after 10 minutes")
+	}
+	if set.usable(fetched.Add(10*time.Minute + time.Nanosecond)) {
+		t.Error("usable after more than 10 minutes")
+	}
+}
+
 func TestParseKeySetFails(t *testing.T) {
 	private := jwk(testKey().PublicKey())
 	private["priv"] = "AAAA"

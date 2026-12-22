@@ -210,6 +210,6 @@ tokens signed with the removed one stop passing within 10 minutes.
 ## Conformance
 
 A verifier conforms when it follows this document and passes every case of the
-published test vectors. A case names the expected reason, so a verifier that
+[published test vectors](vectors/README.md). A case names the expected reason, so a verifier that
 refuses a token for another reason fails it. The vectors cannot exercise TLS or
 key fetching against a live core; the conformance runner does.
