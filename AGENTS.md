@@ -67,8 +67,8 @@ isn't in that list, it is a plugin.
 Read the `README.md` in a folder before working in its area:
 
 - `docs/architecture/`: the ADRs. Before any design decision.
-- `docs/spec/`: the contracts with plugins. Before changing a token, a key set
-  or how a connection is made.
+- `docs/spec/`: the contracts with plugins. Before changing a token, a key set,
+  a proto file or how a connection is made.
 - `docs/operator/`: the configuration file and the commands. Before changing
   either.
 - `docs/dev/`: tooling, CI, testing and module licenses. Before running tools,

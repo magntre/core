@@ -1,0 +1,15 @@
+syntax = "proto3";
+
+package magntre.platform.v1;
+
+option go_package = "github.com/magntre/core/gen/magntre/platform/v1;platformv1";
+
+service KeyService {
+  rpc GetKeys(GetKeysRequest) returns (GetKeysResponse);
+}
+
+message GetKeysRequest {}
+
+message GetKeysResponse {
+  string jwks = 1;
+}

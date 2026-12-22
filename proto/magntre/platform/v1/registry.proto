@@ -1,0 +1,26 @@
+syntax = "proto3";
+
+package magntre.platform.v1;
+
+option go_package = "github.com/magntre/core/gen/magntre/platform/v1;platformv1";
+
+service RegistryService {
+  rpc List(ListRequest) returns (ListResponse);
+}
+
+message ListRequest {}
+
+message ListResponse {
+  repeated Target targets = 1;
+}
+
+message Target {
+  string name = 1;
+  string address = 2;
+  repeated Grant grants = 3;
+}
+
+message Grant {
+  repeated string tenants = 1;
+  repeated string methods = 2;
+}

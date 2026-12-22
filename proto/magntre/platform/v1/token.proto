@@ -1,0 +1,20 @@
+syntax = "proto3";
+
+package magntre.platform.v1;
+
+option go_package = "github.com/magntre/core/gen/magntre/platform/v1;platformv1";
+
+service TokenService {
+  rpc Mint(MintRequest) returns (MintResponse);
+}
+
+message MintRequest {
+  string target = 1;
+  string tenant = 2;
+  repeated string methods = 3;
+}
+
+message MintResponse {
+  string token = 1 [debug_redact = true];
+  int64 expires_in = 2;
+}

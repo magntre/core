@@ -18,6 +18,16 @@ if [ -n "$unformatted" ]; then
   exit 1
 fi
 
+buf lint
+buf format -d --exit-code
+
+generated=$(mktemp -d)
+buf generate -o "$generated"
+if ! diff -r gen "$generated/gen"; then
+  echo "gen/ is not what buf makes of proto/: run ./dev buf generate" >&2
+  exit 1
+fi
+
 go mod tidy -diff
 go vet ./...
 go build -o /tmp/ ./...
