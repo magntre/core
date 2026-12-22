@@ -42,7 +42,9 @@ A token is a JSON Web Token (RFC 7519) as a compact JSON Web Signature
 (RFC 7515), signed with ML-DSA-87 as RFC 9964 defines it: pure ML-DSA with an
 empty context string. No other algorithm is accepted.
 
-- The three parts are base64url without padding (RFC 4648, section 5).
+- The three parts are base64url without padding (RFC 4648, section 5). A part
+  that is not the canonical base64url of its bytes, one with a line break
+  included, makes the token malformed.
 - The whole token is at most 8192 bytes.
 - The header and the claims are JSON objects in UTF-8. A repeated member name in
   any object makes the token malformed.
@@ -72,11 +74,14 @@ Exactly these three members:
 | `cnf` | object, present when the caller authenticated with a certificate |
 
 `iss`, `aud`, `sub`, `tenant` and `jti` are 1 to 128 ASCII characters from 0x21
-to 0x7E. `cnf` is an object with the string member `x5t#S384`: the base64url
-SHA-384, 64 characters, of the DER encoding of the caller's leaf certificate. It
-is the confirmation of RFC 8705 with SHA-384, and this document defines the
-member. Every claim but `cnf` is required. A verifier ignores claims it does not
-know, and never ignores `cnf`.
+to 0x7E. `cnf` is an object with exactly one member, the string `x5t#S384`: the
+base64url SHA-384, 64 characters, of the DER encoding of the caller's leaf
+certificate. It is the confirmation of RFC 8705 with SHA-384, and this document
+defines the member. Another way to confirm a caller takes a new `typ`.
+
+Every claim but `cnf` is required, and a required claim that is null is
+malformed. A verifier ignores a claim it does not know, whatever its value, and
+never ignores `cnf`.
 
 A method path is `/`, a service, `/` and a method. The service is one or more
 identifiers joined by dots, the method is one identifier, and an identifier is
@@ -167,13 +172,15 @@ a string by `magntre.platform.v1.KeyService/GetKeys`, whose messages are in the
 proto file of that package. The call needs no caller authentication.
 
 Each key has `kty` `AKP`, `alg` `ML-DSA-87`, `pub` and `kid`. `pub` is the
-ML-DSA public key of FIPS 204 in base64url, as RFC 9964 defines it. `kid` is the RFC 7638 thumbprint with SHA-384 over
-exactly the members `alg`, `kty` and `pub`, in that order:
+ML-DSA public key of FIPS 204, 2592 bytes, in base64url, as RFC 9964 defines it.
+`kid` is the RFC 7638 thumbprint with SHA-384 over exactly the members `alg`,
+`kty` and `pub`, in that order:
 
     {"alg":"ML-DSA-87","kty":"AKP","pub":"<pub>"}
 
-A verifier ignores a key of another type or algorithm, and a key whose `kid` is
-not its thumbprint. A fetch that returns a key with a `priv` member has failed.
+A verifier ignores a key of another type or algorithm, a key whose `pub` is not
+such a public key in canonical base64url, and a key whose `kid` is not its
+thumbprint. A fetch that returns a key with a `priv` member has failed.
 A set is usable when it holds a key that is not ignored and its fetch started at
 most 10 minutes ago.
 

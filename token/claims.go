@@ -2,7 +2,6 @@ package token
 
 import (
 	"crypto/sha512"
-	"encoding/base64"
 	"fmt"
 	"regexp"
 )
@@ -33,6 +32,13 @@ type Claims struct {
 }
 
 func (c Claims) check() error {
+	if err := c.checkLimits(); err != nil {
+		return err
+	}
+	return c.checkLifetime()
+}
+
+func (c Claims) checkLimits() error {
 	for _, claim := range []struct{ name, value string }{
 		{"iss", c.Issuer},
 		{"aud", c.Audience},
@@ -52,11 +58,15 @@ func (c Claims) check() error {
 			return fmt.Errorf("token: methods must hold full gRPC method paths")
 		}
 	}
+	if c.CertificateThumbprint != "" && !isThumbprint(c.CertificateThumbprint) {
+		return fmt.Errorf("token: x5t#S384 must be a base64url SHA-384")
+	}
+	return nil
+}
+
+func (c Claims) checkLifetime() error {
 	longest := int64(maxUnboundSeconds)
 	if c.CertificateThumbprint != "" {
-		if !isThumbprint(c.CertificateThumbprint) {
-			return fmt.Errorf("token: x5t#S384 must be a base64url SHA-384")
-		}
 		longest = maxBoundSeconds
 	}
 	if c.Expires <= c.IssuedAt || uint64(c.Expires-c.IssuedAt) > uint64(longest) {
@@ -81,6 +91,6 @@ func isThumbprint(value string) bool {
 	if len(value) != thumbprintChars {
 		return false
 	}
-	digest, err := base64.RawURLEncoding.Strict().DecodeString(value)
-	return err == nil && len(digest) == sha512.Size384
+	digest, ok := decodeBase64(value)
+	return ok && len(digest) == sha512.Size384
 }
