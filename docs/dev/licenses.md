@@ -17,9 +17,14 @@ license that is not approved, a direct module without a reason and any
 
 | Module | Version | License | Reason |
 |---|---|---|---|
+| golang.org/x/mod | v0.44.0 | BSD-3-Clause | |
 | golang.org/x/net | v0.65.0 | BSD-3-Clause | |
+| golang.org/x/sync | v0.25.0 | BSD-3-Clause | |
 | golang.org/x/sys | v0.51.0 | BSD-3-Clause | |
+| golang.org/x/telemetry | v0.0.0-20261209163622-71384a4e5764 | BSD-3-Clause | |
 | golang.org/x/text | v0.45.0 | BSD-3-Clause | |
+| golang.org/x/tools | v0.54.0 | BSD-3-Clause | |
+| golang.org/x/vuln | v1.11.0 | BSD-3-Clause | the vulnerability scanner |
 | google.golang.org/genproto/googleapis/rpc | v0.0.0-20260921155816-b14227669459 | Apache-2.0 | |
 | google.golang.org/grpc | v1.86.0 | Apache-2.0 | the core's API is gRPC (ADR 0003) |
 | google.golang.org/grpc/cmd/protoc-gen-go-grpc | v1.6.2 | Apache-2.0 | generates the gRPC code from the proto files |
