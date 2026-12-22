@@ -21,6 +21,14 @@ fi
 buf lint
 buf format -d --exit-code
 
+baseline=$(mktemp -d)
+if ! git -c safe.directory="$PWD" archive -o "$baseline/main.tar" origin/main buf.yaml proto; then
+  echo "cannot read the proto files of origin/main to compare with: git fetch origin main" >&2
+  exit 1
+fi
+tar -xf "$baseline/main.tar" -C "$baseline"
+buf breaking --against "$baseline"
+
 generated=$(mktemp -d)
 buf generate -o "$generated"
 if ! diff -r gen "$generated/gen"; then
