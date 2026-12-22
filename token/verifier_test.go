@@ -17,6 +17,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/magntre/core/internal/syntax"
 )
 
 const (
@@ -38,7 +40,7 @@ func testCertificate(name string) []byte {
 	if err != nil {
 		panic(err)
 	}
-	der, ok := decodeBase64(strings.TrimSpace(string(file)))
+	der, ok := syntax.DecodeBase64(strings.TrimSpace(string(file)))
 	if !ok {
 		panic("token: the test certificate is not base64url")
 	}
@@ -88,7 +90,7 @@ func keySetDocuments(t testing.TB) map[string]any {
 	}
 	short := changed("pub", "AAAA")
 	short["kid"] = thumbprintOf([]byte(`{"alg":"ML-DSA-87","kty":"AKP","pub":"AAAA"}`))
-	pub := encodeBase64(testKey().PublicKey().Bytes())
+	pub := syntax.EncodeBase64(testKey().PublicKey().Bytes())
 	set := func(keys ...map[string]any) any {
 		return map[string]any{"keys": keys}
 	}
@@ -133,7 +135,7 @@ func jsonOf(t testing.TB, value any) string {
 }
 
 func jwk(public *mldsa.PublicKey) map[string]any {
-	return map[string]any{"kty": "AKP", "alg": "ML-DSA-87", "pub": encodeBase64(public.Bytes()), "kid": keyID(public)}
+	return map[string]any{"kty": "AKP", "alg": "ML-DSA-87", "pub": syntax.EncodeBase64(public.Bytes()), "kid": keyID(public)}
 }
 
 func keySet(t testing.TB, fetched time.Time, keys ...map[string]any) *KeySet {
@@ -150,7 +152,7 @@ func keySet(t testing.TB, fetched time.Time, keys ...map[string]any) *KeySet {
 
 func thumbprintOf(der []byte) string {
 	digest := sha512.Sum384(der)
-	return encodeBase64(digest[:])
+	return syntax.EncodeBase64(digest[:])
 }
 
 func verified(der []byte) tls.ConnectionState {
@@ -188,12 +190,12 @@ func (a *attempt) request(t testing.TB) Request {
 	if body == "" {
 		body = jsonOf(t, a.claims)
 	}
-	input := encodeBase64([]byte(head)) + "." + encodeBase64([]byte(body))
+	input := syntax.EncodeBase64([]byte(head)) + "." + syntax.EncodeBase64([]byte(body))
 	signature := func(message []byte) []byte { return sign(t, message) }
 	if a.signature != nil {
 		signature = a.signature
 	}
-	compact := input + "." + encodeBase64(signature([]byte(input)))
+	compact := input + "." + syntax.EncodeBase64(signature([]byte(input)))
 	if a.edit != nil {
 		compact = a.edit(compact)
 	}
@@ -265,10 +267,10 @@ func rawClaims(t testing.TB, extra string) func(*attempt) {
 func sizedTo(t testing.TB, size int) func(*attempt) {
 	return func(a *attempt) {
 		a.claims["pad"] = ""
-		fixed := len(encodeBase64([]byte(jsonOf(t, a.header)))) + 2 + len(encodeBase64(make([]byte, mldsa.MLDSA87SignatureSize)))
+		fixed := len(syntax.EncodeBase64([]byte(jsonOf(t, a.header)))) + 2 + len(syntax.EncodeBase64(make([]byte, mldsa.MLDSA87SignatureSize)))
 		for length := 0; ; length++ {
 			a.claims["pad"] = strings.Repeat("p", length)
-			total := fixed + len(encodeBase64([]byte(jsonOf(t, a.claims))))
+			total := fixed + len(syntax.EncodeBase64([]byte(jsonOf(t, a.claims))))
 			if total == size {
 				return
 			}
@@ -299,11 +301,11 @@ func verifierCases(t testing.TB) map[string]struct {
 	}
 	bytesOf := func(change func([]byte) []byte) func(string) string {
 		return func(value string) string {
-			decoded, ok := decodeBase64(value)
+			decoded, ok := syntax.DecodeBase64(value)
 			if !ok {
 				t.Fatal("the part is not base64url")
 			}
-			return encodeBase64(change(decoded))
+			return syntax.EncodeBase64(change(decoded))
 		}
 	}
 	flippedBit := bytesOf(func(signature []byte) []byte {

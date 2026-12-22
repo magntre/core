@@ -4,10 +4,11 @@ import (
 	"crypto"
 	"crypto/mldsa"
 	"crypto/rand"
-	"crypto/sha512"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+
+	"github.com/magntre/core/internal/syntax"
 )
 
 const (
@@ -70,7 +71,7 @@ func (s *Signer) Sign(claims Claims) (Token, string, error) {
 	if len(signature) != mldsa.MLDSA87SignatureSize {
 		return Token{}, "", errors.New("token: the signing key returned a signature of another size")
 	}
-	compact := input + "." + encodeBase64(signature)
+	compact := input + "." + syntax.EncodeBase64(signature)
 	return Token{compact: &compact}, claims.ID, nil
 }
 
@@ -79,17 +80,16 @@ func encodePart(value any) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("token: encoding: %w", err)
 	}
-	return encodeBase64(encoded), nil
+	return syntax.EncodeBase64(encoded), nil
 }
 
 func keyID(public *mldsa.PublicKey) string {
-	members := `{"alg":"` + algorithm + `","kty":"` + keyType + `","pub":"` + encodeBase64(public.Bytes()) + `"}`
-	digest := sha512.Sum384([]byte(members))
-	return encodeBase64(digest[:])
+	members := `{"alg":"` + algorithm + `","kty":"` + keyType + `","pub":"` + syntax.EncodeBase64(public.Bytes()) + `"}`
+	return syntax.SHA384([]byte(members))
 }
 
 func newID() string {
 	var id [idBytes]byte
 	rand.Read(id[:])
-	return encodeBase64(id[:])
+	return syntax.EncodeBase64(id[:])
 }
