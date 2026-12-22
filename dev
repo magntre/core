@@ -4,7 +4,7 @@ set -eu
 root=$(cd "$(dirname "$0")" && pwd)
 
 if [ $# -eq 0 ]; then
-  echo "usage: ./dev <tool> [args...]   (tools: go and check)" >&2
+  echo "usage: ./dev <tool> [args...]   (tools: go, check and buf)" >&2
   exit 2
 fi
 
@@ -16,4 +16,5 @@ case "$1" in
 esac
 
 mkdir -p "$root/.claude" "$root/.review" "$root/.github"
+docker compose -f "$root/compose.yaml" build --quiet "$1" >&2
 exec docker compose -f "$root/compose.yaml" run --rm "$@"

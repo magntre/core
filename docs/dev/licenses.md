@@ -10,4 +10,10 @@ decision first. Read the license file of the module at the pinned version.
 
 ## Record
 
-No modules. The code uses the Go standard library only.
+One row for each module that `go.mod` requires. A test compares the two, and
+fails on a module without a row, a row without a module, another version, a
+license that is not approved, a direct module without a reason and any
+`replace` line. It does not read license files.
+
+| Module | Version | License | Reason |
+|---|---|---|---|
