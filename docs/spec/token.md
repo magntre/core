@@ -72,11 +72,16 @@ Exactly these three members:
 | `cnf` | object, present when the caller authenticated with a certificate |
 
 `iss`, `aud`, `sub`, `tenant` and `jti` are 1 to 128 ASCII characters from 0x21
-to 0x7E. `cnf` is an object with
-the string member `x5t#S384`: the base64url SHA-384 of the DER encoding of the
-caller's leaf certificate. It is the confirmation of RFC 8705 with SHA-384, and
-this document defines the member. Every claim but `cnf` is required. A verifier ignores
-claims it does not know, and never ignores `cnf`.
+to 0x7E. `cnf` is an object with the string member `x5t#S384`: the base64url
+SHA-384, 64 characters, of the DER encoding of the caller's leaf certificate. It
+is the confirmation of RFC 8705 with SHA-384, and this document defines the
+member. Every claim but `cnf` is required. A verifier ignores claims it does not
+know, and never ignores `cnf`.
+
+A method path is `/`, a service, `/` and a method. The service is one or more
+identifiers joined by dots, the method is one identifier, and an identifier is
+`[A-Za-z_][A-Za-z0-9_]*`. A token lists at most 16 methods, and with long names
+the limit of 8192 bytes allows fewer.
 
 ### Lifetime
 

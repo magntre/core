@@ -48,6 +48,9 @@ isn't in that list, it is a plugin.
   change: unit tests first, a test that starts a process or opens a socket only
   when nothing else can show the behaviour, and a CI run within two minutes.
   Anything that adds noticeable time to either needs a stated reason.
+- A type receives what it depends on through its constructor. The code that
+  uses a dependency declares the interface for it. No package-level mutable
+  state and no dependency injection framework.
 - Prefer the standard library. A new module needs a stated reason and a licence
   check, and its version is pinned.
 - Keep modules and PRs small, about 500 lines excluding tests. Vertical slices
