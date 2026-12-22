@@ -1,0 +1,554 @@
+package token
+
+import (
+	"bytes"
+	"context"
+	"crypto/mldsa"
+	"crypto/sha512"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json/v2"
+	"errors"
+	"maps"
+	"os"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+const (
+	testNow      = 1_800_000_000
+	testIssuer   = "core"
+	testAudience = "target"
+	testMethod   = "/example.v1.Service/Method"
+)
+
+var (
+	certificate = []byte("certificate of the caller")
+	authority   = []byte("certificate of its authority")
+)
+
+type source struct {
+	current   *KeySet
+	refreshed *KeySet
+	refreshes int
+}
+
+func (s *source) Current() *KeySet {
+	return s.current
+}
+
+func (s *source) Refresh(context.Context) *KeySet {
+	s.refreshes++
+	if s.refreshed != nil {
+		return s.refreshed
+	}
+	return s.current
+}
+
+type attempt struct {
+	header        map[string]any
+	claims        map[string]any
+	rawHeader     string
+	rawClaims     string
+	signature     func([]byte) []byte
+	edit          func(string) string
+	authorization []string
+	connection    tls.ConnectionState
+	method        string
+	keys          *KeySet
+}
+
+func jsonOf(t testing.TB, value any) string {
+	t.Helper()
+	encoded, err := json.Marshal(value, json.Deterministic(true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(encoded)
+}
+
+func jwk(public *mldsa.PublicKey) map[string]any {
+	return map[string]any{"kty": "AKP", "alg": "ML-DSA-87", "pub": encodeBase64(public.Bytes()), "kid": keyID(public)}
+}
+
+func keySet(t testing.TB, fetched time.Time, keys ...map[string]any) *KeySet {
+	t.Helper()
+	if keys == nil {
+		keys = []map[string]any{}
+	}
+	set, err := ParseKeySet([]byte(jsonOf(t, map[string]any{"keys": keys})), fetched)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return set
+}
+
+func thumbprintOf(der []byte) string {
+	digest := sha512.Sum384(der)
+	return encodeBase64(digest[:])
+}
+
+func verified(der []byte) tls.ConnectionState {
+	return tls.ConnectionState{VerifiedChains: [][]*x509.Certificate{{{Raw: der}, {Raw: authority}}}}
+}
+
+func sign(t testing.TB, message []byte) []byte {
+	t.Helper()
+	signature, err := testKey().Sign(nil, message, &mldsa.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return signature
+}
+
+func newAttempt(t testing.TB) *attempt {
+	return &attempt{
+		header: map[string]any{"alg": "ML-DSA-87", "kid": keyID(testKey().PublicKey()), "typ": "magntre+jwt"},
+		claims: map[string]any{
+			"iss": testIssuer, "aud": testAudience, "sub": "caller", "tenant": "tenant-1",
+			"methods": []string{testMethod}, "iat": testNow, "exp": testNow + 60, "jti": "identifier",
+		},
+		method: testMethod,
+		keys:   keySet(t, time.Unix(testNow, 0), jwk(testKey().PublicKey())),
+	}
+}
+
+func (a *attempt) request(t testing.TB) Request {
+	t.Helper()
+	head, body := a.rawHeader, a.rawClaims
+	if head == "" {
+		head = jsonOf(t, a.header)
+	}
+	if body == "" {
+		body = jsonOf(t, a.claims)
+	}
+	input := encodeBase64([]byte(head)) + "." + encodeBase64([]byte(body))
+	signature := func(message []byte) []byte { return sign(t, message) }
+	if a.signature != nil {
+		signature = a.signature
+	}
+	compact := input + "." + encodeBase64(signature([]byte(input)))
+	if a.edit != nil {
+		compact = a.edit(compact)
+	}
+	authorization := []string{"Bearer " + compact}
+	if a.authorization != nil {
+		authorization = a.authorization
+	}
+	return Request{Authorization: authorization, Method: a.method, Connection: a.connection}
+}
+
+func newVerifier(t testing.TB, keys KeySource, now time.Time) *Verifier {
+	t.Helper()
+	verifier, err := NewVerifier(testIssuer, testAudience, keys, func() time.Time { return now })
+	if err != nil {
+		t.Fatal(err)
+	}
+	return verifier
+}
+
+func reasonOf(t testing.TB, err error) Reason {
+	t.Helper()
+	if err == nil {
+		return ""
+	}
+	var refusal *Refusal
+	if !errors.As(err, &refusal) {
+		t.Fatalf("not a refusal: %v", err)
+	}
+	return refusal.Reason
+}
+
+func claim(name string, value any) func(*attempt) {
+	return func(a *attempt) { a.claims[name] = value }
+}
+
+func without(name string) func(*attempt) {
+	return func(a *attempt) { delete(a.claims, name) }
+}
+
+func headerMember(name string, value any) func(*attempt) {
+	return func(a *attempt) { a.header[name] = value }
+}
+
+func edited(edit func(string) string) func(*attempt) {
+	return func(a *attempt) { a.edit = edit }
+}
+
+func authorization(values ...string) func(*attempt) {
+	return func(a *attempt) { a.authorization = values }
+}
+
+func bound(a *attempt) {
+	a.claims["cnf"] = map[string]any{"x5t#S384": thumbprintOf(certificate)}
+	a.connection = verified(certificate)
+}
+
+func all(changes ...func(*attempt)) func(*attempt) {
+	return func(a *attempt) {
+		for _, change := range changes {
+			change(a)
+		}
+	}
+}
+
+func rawClaims(t testing.TB, extra string) func(*attempt) {
+	return func(a *attempt) { a.rawClaims = strings.TrimSuffix(jsonOf(t, a.claims), "}") + "," + extra + "}" }
+}
+
+func sizedTo(t testing.TB, size int) func(*attempt) {
+	return func(a *attempt) {
+		a.claims["pad"] = ""
+		fixed := len(encodeBase64([]byte(jsonOf(t, a.header)))) + 2 + len(encodeBase64(make([]byte, mldsa.MLDSA87SignatureSize)))
+		for length := 0; ; length++ {
+			a.claims["pad"] = strings.Repeat("p", length)
+			total := fixed + len(encodeBase64([]byte(jsonOf(t, a.claims))))
+			if total == size {
+				return
+			}
+			if total > size {
+				t.Fatalf("no token has %d bytes", size)
+			}
+		}
+	}
+}
+
+func verifierCases(t testing.TB) map[string]struct {
+	change func(*attempt)
+	want   Reason
+} {
+	part := func(index int, change func(string) string) func(*attempt) {
+		return edited(func(compact string) string {
+			parts := strings.Split(compact, ".")
+			parts[index] = change(parts[index])
+			return strings.Join(parts, ".")
+		})
+	}
+	trailingBits := func(value string) string {
+		return value[:len(value)-1] + string(value[len(value)-1]+1)
+	}
+	bytesOf := func(change func([]byte) []byte) func(string) string {
+		return func(value string) string {
+			decoded, ok := decodeBase64(value)
+			if !ok {
+				t.Fatal("the part is not base64url")
+			}
+			return encodeBase64(change(decoded))
+		}
+	}
+	flippedBit := bytesOf(func(signature []byte) []byte {
+		signature[0] ^= 1
+		return signature
+	})
+	otherTenant := bytesOf(func(claims []byte) []byte {
+		return bytes.Replace(claims, []byte("tenant-1"), []byte("tenant-2"), 1)
+	})
+	otherSignature := func(a *attempt) {
+		a.signature = func([]byte) []byte { return sign(t, []byte("another message")) }
+	}
+	noKeys := func(a *attempt) { a.keys = nil }
+	stale := func(a *attempt) {
+		a.keys = keySet(t, time.Unix(testNow, 0).Add(-10*time.Minute-time.Nanosecond), jwk(testKey().PublicKey()))
+	}
+	unknownKey := headerMember("kid", "unknown")
+	expired := all(claim("iat", testNow-91), claim("exp", testNow-31))
+	early := all(claim("iat", testNow+31), claim("exp", testNow+91))
+	wrongIssuer := claim("iss", "other")
+	wrongAudience := claim("aud", "other")
+	unpresented := all(bound, func(a *attempt) { a.connection = tls.ConnectionState{} })
+	unlisted := func(a *attempt) { a.method = "/example.v1.Service/Other" }
+	cnf := func(value any) func(*attempt) { return all(bound, claim("cnf", value)) }
+
+	cases := map[string]struct {
+		change func(*attempt)
+		want   Reason
+	}{
+		"accepted":                 {func(*attempt) {}, ""},
+		"accepted bound":           {bound, ""},
+		"longest bound lifetime":   {all(bound, claim("exp", testNow+300)), ""},
+		"certificate without cnf":  {func(a *attempt) { a.connection = verified(certificate) }, ""},
+		"unknown claim":            {claim("extra", []any{1}), ""},
+		"unknown null claim":       {claim("extra", nil), ""},
+		"expired within allowance": {all(claim("iat", testNow-90), claim("exp", testNow-30)), ""},
+		"early within allowance":   {all(claim("iat", testNow+30), claim("exp", testNow+90)), ""},
+		"8192 bytes":               {sizedTo(t, 8192), ""},
+		"key set 10 minutes old": {func(a *attempt) {
+			a.keys = keySet(t, time.Unix(testNow, 0).Add(-10*time.Minute), jwk(testKey().PublicKey()))
+		}, ""},
+		"no key set":                {noKeys, ReasonKeySetUnavailable},
+		"empty key set":             {func(a *attempt) { a.keys = keySet(t, time.Unix(testNow, 0)) }, ReasonKeySetUnavailable},
+		"stale key set":             {stale, ReasonKeySetUnavailable},
+		"no authorization":          {authorization([]string{}...), ReasonMissingToken},
+		"two entries":               {authorization("Bearer a.b.c", "Bearer a.b.c"), ReasonMalformed},
+		"empty entry":               {authorization(""), ReasonMalformed},
+		"8193 bytes":                {sizedTo(t, 8193), ReasonMalformed},
+		"two parts":                 {edited(func(c string) string { return c[:strings.LastIndexByte(c, '.')] }), ReasonMalformed},
+		"four parts":                {edited(func(c string) string { return c + ".AA" }), ReasonMalformed},
+		"padding":                   {part(2, func(v string) string { return v + "==" }), ReasonMalformed},
+		"line break":                {part(1, func(v string) string { return v[:4] + "\n" + v[4:] }), ReasonMalformed},
+		"carriage return":           {part(2, func(v string) string { return v + "\r" }), ReasonMalformed},
+		"trailing bits":             {part(2, trailingBits), ReasonMalformed},
+		"standard alphabet":         {part(2, func(v string) string { return "+" + v[1:] }), ReasonMalformed},
+		"extra header member":       {headerMember("crit", "x"), ReasonMalformed},
+		"header member case":        {func(a *attempt) { a.header["Alg"] = a.header["alg"]; delete(a.header, "alg") }, ReasonMalformed},
+		"no typ":                    {func(a *attempt) { delete(a.header, "typ") }, ReasonMalformed},
+		"wrong typ":                 {headerMember("typ", "JWT"), ReasonMalformed},
+		"alg none":                  {all(headerMember("alg", "none"), func(a *attempt) { a.signature = func([]byte) []byte { return nil } }), ReasonMalformed},
+		"alg HS384":                 {headerMember("alg", "HS384"), ReasonMalformed},
+		"alg ES384":                 {headerMember("alg", "ES384"), ReasonMalformed},
+		"alg ML-DSA-65":             {headerMember("alg", "ML-DSA-65"), ReasonMalformed},
+		"null kid":                  {headerMember("kid", nil), ReasonMalformed},
+		"number kid":                {headerMember("kid", 1), ReasonMalformed},
+		"duplicate header member":   {func(a *attempt) { a.rawHeader = strings.Replace(jsonOf(t, a.header), "{", `{"alg":"ML-DSA-87",`, 1) }, ReasonMalformed},
+		"null header":               {func(a *attempt) { a.rawHeader = "null" }, ReasonMalformed},
+		"unknown kid":               {unknownKey, ReasonUnknownKey},
+		"signature of other text":   {otherSignature, ReasonBadSignature},
+		"one signature bit changed": {part(2, flippedBit), ReasonBadSignature},
+		"claims changed later":      {part(1, otherTenant), ReasonBadSignature},
+		"empty signature":           {func(a *attempt) { a.signature = func([]byte) []byte { return nil } }, ReasonBadSignature},
+		"null payload":              {func(a *attempt) { a.rawClaims = "null" }, ReasonMalformed},
+		"array payload":             {func(a *attempt) { a.rawClaims = "[]" }, ReasonMalformed},
+		"trailing text":             {func(a *attempt) { a.rawClaims = jsonOf(t, a.claims) + "x" }, ReasonMalformed},
+		"duplicate claim":           {rawClaims(t, `"tenant":"tenant-2"`), ReasonMalformed},
+		"duplicate unknown member":  {rawClaims(t, `"extra":{"a":1,"a":2}`), ReasonMalformed},
+		"audience array":            {claim("aud", []string{testAudience}), ReasonMalformed},
+		"string time":               {claim("iat", "1800000000"), ReasonMalformed},
+		"no methods listed":         {claim("methods", []string{}), ReasonMalformed},
+		"seventeen methods":         {claim("methods", slices.Repeat([]string{testMethod}, 17)), ReasonMalformed},
+		"bad method path":           {claim("methods", []string{testMethod, "/a.S/1M"}), ReasonMalformed},
+		"long tenant":               {claim("tenant", strings.Repeat("t", 129)), ReasonMalformed},
+		"null cnf":                  {cnf(nil), ReasonMalformed},
+		"empty cnf":                 {cnf(map[string]any{}), ReasonMalformed},
+		"cnf string":                {cnf(thumbprintOf(certificate)), ReasonMalformed},
+		"empty thumbprint":          {cnf(map[string]any{"x5t#S384": ""}), ReasonMalformed},
+		"null thumbprint":           {cnf(map[string]any{"x5t#S384": nil}), ReasonMalformed},
+		"short thumbprint":          {cnf(map[string]any{"x5t#S384": "AA"}), ReasonMalformed},
+		"another confirmation":      {cnf(map[string]any{"x5t#S384": thumbprintOf(certificate), "jkt": "x"}), ReasonMalformed},
+		"no lifetime":               {claim("exp", testNow), ReasonBadLifetime},
+		"unbound over 60 seconds":   {claim("exp", testNow+61), ReasonBadLifetime},
+		"bound over 300 seconds":    {all(bound, claim("exp", testNow+301)), ReasonBadLifetime},
+		"expired":                   {expired, ReasonExpired},
+		"not yet valid":             {early, ReasonNotYetValid},
+		"wrong issuer":              {wrongIssuer, ReasonWrongIssuer},
+		"wrong audience":            {wrongAudience, ReasonWrongAudience},
+		"no certificate":            {unpresented, ReasonBindingMismatch},
+		"another certificate":       {all(bound, func(a *attempt) { a.connection = verified([]byte("another")) }), ReasonBindingMismatch},
+		"unverified certificate": {all(bound, func(a *attempt) {
+			a.connection = tls.ConnectionState{PeerCertificates: []*x509.Certificate{{Raw: certificate}}}
+		}), ReasonBindingMismatch},
+		"bound to the authority":   {all(bound, claim("cnf", map[string]any{"x5t#S384": thumbprintOf(authority)})), ReasonBindingMismatch},
+		"audience with more":       {claim("aud", testAudience+"x"), ReasonWrongAudience},
+		"audience cut short":       {claim("aud", testAudience[:len(testAudience)-1]), ReasonWrongAudience},
+		"issuer with more":         {claim("iss", testIssuer+"x"), ReasonWrongIssuer},
+		"issuer cut short":         {claim("iss", testIssuer[:len(testIssuer)-1]), ReasonWrongIssuer},
+		"longer method":            {func(a *attempt) { a.method = testMethod + "X" }, ReasonMethodNotListed},
+		"shorter method":           {func(a *attempt) { a.method = testMethod[:len(testMethod)-1] }, ReasonMethodNotListed},
+		"method in another case":   {func(a *attempt) { a.method = strings.ToLower(testMethod) }, ReasonMethodNotListed},
+		"method not listed":        {unlisted, ReasonMethodNotListed},
+		"order: keys, missing":     {all(noKeys, authorization([]string{}...)), ReasonKeySetUnavailable},
+		"order: header, key":       {all(unknownKey, headerMember("typ", "JWT")), ReasonMalformed},
+		"order: key, signature":    {all(unknownKey, otherSignature), ReasonUnknownKey},
+		"order: signature, claims": {all(without("sub"), otherSignature), ReasonBadSignature},
+		"order: claims, lifetime":  {all(without("sub"), claim("exp", testNow)), ReasonMalformed},
+		"order: lifetime, expired": {all(claim("iat", testNow-200), claim("exp", testNow-100)), ReasonBadLifetime},
+		"order: expired, issuer":   {all(expired, wrongIssuer), ReasonExpired},
+		"order: early, issuer":     {all(early, wrongIssuer), ReasonNotYetValid},
+		"order: issuer, audience":  {all(wrongIssuer, wrongAudience), ReasonWrongIssuer},
+		"order: audience, binding": {all(unpresented, wrongAudience), ReasonWrongAudience},
+		"order: binding, method":   {all(unpresented, unlisted), ReasonBindingMismatch},
+	}
+	for _, name := range []string{"iss", "aud", "sub", "tenant", "methods", "iat", "exp", "jti"} {
+		for label, change := range map[string]func(*attempt){"no " + name: without(name), "null " + name: claim(name, nil)} {
+			cases[label] = struct {
+				change func(*attempt)
+				want   Reason
+			}{change, ReasonMalformed}
+		}
+	}
+	return cases
+}
+
+func TestVerify(t *testing.T) {
+	cases := verifierCases(t)
+	for _, name := range slices.Sorted(maps.Keys(cases)) {
+		c := cases[name]
+		a := newAttempt(t)
+		c.change(a)
+		claims, err := newVerifier(t, &source{current: a.keys}, time.Unix(testNow, 0)).Verify(t.Context(), a.request(t))
+		if got := reasonOf(t, err); got != c.want {
+			t.Errorf("%s: got %q, want %q", name, got, c.want)
+		}
+		if (err == nil) != (claims.Tenant == "tenant-1") {
+			t.Errorf("%s: claims %+v", name, claims)
+		}
+	}
+}
+
+func TestVerifyReadsTheAuthorizationForm(t *testing.T) {
+	a := newAttempt(t)
+	valid := a.request(t).Authorization[0]
+	compact := strings.TrimPrefix(valid, "Bearer ")
+	for _, value := range []string{"bearer " + compact, "Bearer  " + compact, compact, "Bearer " + compact + " "} {
+		request := Request{Authorization: []string{value}, Method: testMethod}
+		_, err := newVerifier(t, &source{current: a.keys}, time.Unix(testNow, 0)).Verify(t.Context(), request)
+		if got := reasonOf(t, err); got != ReasonMalformed {
+			t.Errorf("%.12q: got %q", value, got)
+		}
+	}
+}
+
+func TestVerifyRefusesFractionalTimes(t *testing.T) {
+	for _, iat := range []string{"1800000000.0", "1.8e9"} {
+		a := newAttempt(t)
+		delete(a.claims, "iat")
+		rawClaims(t, `"iat":`+iat)(a)
+		_, err := newVerifier(t, &source{current: a.keys}, time.Unix(testNow, 0)).Verify(t.Context(), a.request(t))
+		if got := reasonOf(t, err); got != ReasonMalformed {
+			t.Errorf("%s: got %q", iat, got)
+		}
+	}
+}
+
+func TestVerifyAcceptsWhatTheSignerMakes(t *testing.T) {
+	claims := signingClaims()
+	claims.CertificateThumbprint = thumbprintOf(certificate)
+	token, id, err := newSigner(t, testKey()).Sign(claims)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := keySet(t, time.Unix(claims.IssuedAt, 0), jwk(testKey().PublicKey()))
+	verifier, err := NewVerifier(claims.Issuer, claims.Audience, &source{current: keys}, func() time.Time {
+		return time.Unix(claims.IssuedAt, 0)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := verifier.Verify(t.Context(), Request{
+		Authorization: []string{"Bearer " + token.Reveal()},
+		Method:        claims.Methods[0],
+		Connection:    verified(certificate),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	claims.ID = id
+	if jsonOf(t, got) != jsonOf(t, claims) {
+		t.Errorf("got %+v", got)
+	}
+}
+
+func TestVerifyRefreshesOnceForAnUnknownKey(t *testing.T) {
+	a := newAttempt(t)
+	now := time.Unix(testNow, 0)
+	other, err := mldsa.GenerateKey(mldsa.MLDSA87())
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := keySet(t, now, jwk(other.PublicKey()))
+	cases := map[string]struct {
+		refreshed *KeySet
+		want      Reason
+	}{
+		"the key arrives":      {a.keys, ""},
+		"still unknown":        {old, ReasonUnknownKey},
+		"nothing new":          {nil, ReasonUnknownKey},
+		"the new set is stale": {keySet(t, now.Add(-time.Hour), jwk(testKey().PublicKey())), ReasonUnknownKey},
+	}
+	request := a.request(t)
+	for name, c := range cases {
+		keys := &source{current: old, refreshed: c.refreshed}
+		_, err := newVerifier(t, keys, now).Verify(t.Context(), request)
+		if got := reasonOf(t, err); got != c.want {
+			t.Errorf("%s: got %q", name, got)
+		}
+		if keys.refreshes != 1 {
+			t.Errorf("%s: %d refreshes", name, keys.refreshes)
+		}
+	}
+	keys := &source{current: a.keys}
+	if _, err := newVerifier(t, keys, now).Verify(t.Context(), request); err != nil || keys.refreshes != 0 {
+		t.Errorf("a known key: %v, %d refreshes", err, keys.refreshes)
+	}
+}
+
+func TestRefusalHoldsOnlyWhatMayBeLogged(t *testing.T) {
+	cases := verifierCases(t)
+	want := map[string]Refusal{
+		"unknown kid":             {Reason: ReasonUnknownKey},
+		"signature of other text": {Reason: ReasonBadSignature},
+		"wrong audience":          {Reason: ReasonWrongAudience, Subject: "caller", ID: "identifier"},
+		"expired": {
+			Reason: ReasonExpired, Subject: "caller", ID: "identifier",
+			IssuedAt: testNow - 91, Expires: testNow - 31,
+		},
+		"no sub": {Reason: ReasonMalformed, ID: "identifier"},
+	}
+	for name, expected := range want {
+		a := newAttempt(t)
+		cases[name].change(a)
+		request := a.request(t)
+		_, err := newVerifier(t, &source{current: a.keys}, time.Unix(testNow, 0)).Verify(t.Context(), request)
+		var refusal *Refusal
+		if !errors.As(err, &refusal) || *refusal != expected {
+			t.Errorf("%s: %+v", name, refusal)
+			continue
+		}
+		if err.Error() != string(expected.Reason) {
+			t.Errorf("%s: %q", name, err)
+		}
+		assertHidden(t, refusal, strings.Split(strings.TrimPrefix(request.Authorization[0], "Bearer "), ".")...)
+	}
+}
+
+func TestNewVerifierRefusesMissingParts(t *testing.T) {
+	clock := func() time.Time { return time.Unix(testNow, 0) }
+	for name, build := range map[string]func() (*Verifier, error){
+		"no issuer":   func() (*Verifier, error) { return NewVerifier("", testAudience, &source{}, clock) },
+		"no audience": func() (*Verifier, error) { return NewVerifier(testIssuer, "", &source{}, clock) },
+		"no keys":     func() (*Verifier, error) { return NewVerifier(testIssuer, testAudience, nil, clock) },
+		"no clock":    func() (*Verifier, error) { return NewVerifier(testIssuer, testAudience, &source{}, nil) },
+	} {
+		if _, err := build(); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+func TestReasonsMatchTheSpecification(t *testing.T) {
+	spec, err := os.ReadFile("../docs/spec/token.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var listed []string
+	for _, row := range regexp.MustCompile("(?m)^\\| .* \\| `([A-Z_]+)` \\|$").FindAllStringSubmatch(string(spec), -1) {
+		listed = append(listed, row[1])
+	}
+	var tested []string
+	for _, c := range verifierCases(t) {
+		if c.want != "" {
+			tested = append(tested, string(c.want))
+		}
+	}
+	slices.Sort(listed)
+	slices.Sort(tested)
+	if listed, tested = slices.Compact(listed), slices.Compact(tested); !slices.Equal(listed, tested) {
+		t.Errorf("the specification lists %v, the cases cover %v", listed, tested)
+	}
+}
+
+func FuzzVerify(f *testing.F) {
+	a := newAttempt(f)
+	f.Add(a.request(f).Authorization[0])
+	f.Add("Bearer e30.e30.")
+	f.Add("Bearer ..")
+	verifier := newVerifier(f, &source{current: a.keys}, time.Unix(testNow, 0))
+	f.Fuzz(func(t *testing.T, authorization string) {
+		request := Request{Authorization: []string{authorization}, Method: testMethod}
+		if _, err := verifier.Verify(t.Context(), request); err != nil {
+			reasonOf(t, err)
+		}
+	})
+}
