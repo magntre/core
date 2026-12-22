@@ -17,9 +17,9 @@ license that is not approved, a direct module without a reason and any
 
 | Module | Version | License | Reason |
 |---|---|---|---|
-| golang.org/x/net | v0.60.0 | BSD-3-Clause | |
-| golang.org/x/sys | v0.48.0 | BSD-3-Clause | |
-| golang.org/x/text | v0.42.0 | BSD-3-Clause | |
+| golang.org/x/net | v0.65.0 | BSD-3-Clause | |
+| golang.org/x/sys | v0.51.0 | BSD-3-Clause | |
+| golang.org/x/text | v0.45.0 | BSD-3-Clause | |
 | google.golang.org/genproto/googleapis/rpc | v0.0.0-20260921155816-b14227669459 | Apache-2.0 | |
 | google.golang.org/grpc | v1.86.0 | Apache-2.0 | the core's API is gRPC (ADR 0003) |
 | google.golang.org/grpc/cmd/protoc-gen-go-grpc | v1.6.2 | Apache-2.0 | generates the gRPC code from the proto files |
