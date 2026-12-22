@@ -1,5 +1,7 @@
 package token
 
+import "github.com/magntre/core/internal/syntax"
+
 type Reason string
 
 const (
@@ -35,10 +37,10 @@ func refuse(reason Reason) *Refusal {
 
 func refuseSigned(reason Reason, c Claims) *Refusal {
 	refusal := refuse(reason)
-	if isIdentity(c.Subject) {
+	if syntax.IsIdentity(c.Subject) {
 		refusal.Subject = c.Subject
 	}
-	if isIdentity(c.ID) {
+	if syntax.IsIdentity(c.ID) {
 		refusal.ID = c.ID
 	}
 	switch reason {

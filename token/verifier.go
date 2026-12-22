@@ -3,13 +3,14 @@ package token
 import (
 	"context"
 	"crypto/mldsa"
-	"crypto/sha512"
 	"crypto/tls"
 	"encoding/json/v2"
 	"errors"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/magntre/core/internal/syntax"
 )
 
 const (
@@ -43,7 +44,7 @@ type compactToken struct {
 }
 
 func NewVerifier(issuer, audience string, keys KeySource, now func() time.Time) (*Verifier, error) {
-	if !isIdentity(issuer) || !isIdentity(audience) {
+	if !syntax.IsIdentity(issuer) || !syntax.IsIdentity(audience) {
 		return nil, errors.New("token: the issuer and the audience must be names a token can hold")
 	}
 	if keys == nil || now == nil {
@@ -135,7 +136,7 @@ func split(authorization []string) (compactToken, bool) {
 	var decoded [3][]byte
 	for i, part := range parts {
 		var ok bool
-		if decoded[i], ok = decodeBase64(part); !ok {
+		if decoded[i], ok = syntax.DecodeBase64(part); !ok {
 			return compactToken{}, false
 		}
 	}
@@ -156,6 +157,5 @@ func verifiedThumbprint(connection tls.ConnectionState) string {
 	if len(chains) == 0 || len(chains[0]) == 0 {
 		return ""
 	}
-	digest := sha512.Sum384(chains[0][0].Raw)
-	return encodeBase64(digest[:])
+	return syntax.SHA384(chains[0][0].Raw)
 }

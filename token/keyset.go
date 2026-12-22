@@ -6,6 +6,8 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"time"
+
+	"github.com/magntre/core/internal/syntax"
 )
 
 const maxKeySetAge = 10 * time.Minute
@@ -38,7 +40,7 @@ func publicKey(members map[string]jsontext.Value) (string, *mldsa.PublicKey, boo
 	if text(members["kty"]) != keyType || text(members["alg"]) != algorithm {
 		return "", nil, false
 	}
-	encoded, ok := decodeBase64(text(members["pub"]))
+	encoded, ok := syntax.DecodeBase64(text(members["pub"]))
 	if !ok {
 		return "", nil, false
 	}

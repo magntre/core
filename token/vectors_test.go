@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/magntre/core/internal/syntax"
 )
 
 const (
@@ -91,9 +93,9 @@ func tableVectors(t *testing.T) vectorSet {
 		Audience: testAudience,
 		Now:      testNow,
 		Certificates: map[string]string{
-			"caller":    encodeBase64(certificate),
-			"other":     encodeBase64(otherCertificate),
-			"authority": encodeBase64(authority),
+			"caller":    syntax.EncodeBase64(certificate),
+			"other":     syntax.EncodeBase64(otherCertificate),
+			"authority": syntax.EncodeBase64(authority),
 		},
 		KeySets: map[string]jsontext.Value{},
 	}
@@ -142,7 +144,7 @@ func readVectors(t *testing.T, path string) vectorSet {
 
 func (s vectorSet) certificate(t *testing.T, name string) []byte {
 	t.Helper()
-	der, ok := decodeBase64(s.Certificates[name])
+	der, ok := syntax.DecodeBase64(s.Certificates[name])
 	if !ok || len(der) == 0 {
 		t.Fatalf("no certificate is named %q", name)
 	}
