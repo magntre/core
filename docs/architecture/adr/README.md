@@ -25,3 +25,4 @@ Status: proposed | accepted (date) | accepted (date), partly superseded by NNNN 
 ## Index
 
 - [0001](0001-the-core-is-written-in-go.md): The core is written in Go
+- [0002](0002-tokens-and-tls-target-cnsa-2-0.md): Tokens and TLS target CNSA 2.0
