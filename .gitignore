@@ -1,0 +1,18 @@
+# Local assistant tooling (review skill, agents, workflows, personas).
+# Not shared while one person works here.
+.claude/
+
+# Review skill output (per-branch lens findings)
+.review/
+
+# Go build and test output
+/bin/
+*.test
+*.out
+coverage.*
+
+# Keys and local environment files: a signing key never enters the repository
+*.key
+*.pem
+.env
+.env.*
