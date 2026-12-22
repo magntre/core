@@ -1,0 +1,48 @@
+{
+  "issuer": "core.example",
+  "targets": [
+    {
+      "name": "records",
+      "address": "records.internal:8443",
+      "methods": [
+        "/example.records.v1.RecordService/Get",
+        "/example.records.v1.RecordService/Put",
+        "/example.records.v1.RecordService/Delete"
+      ],
+      "certificateOnly": ["/example.records.v1.RecordService/Delete"],
+      "separate": [
+        {
+          "methods": ["/example.records.v1.RecordService/Delete"],
+          "from": ["/example.records.v1.RecordService/Put"]
+        }
+      ]
+    }
+  ],
+  "callers": [
+    {
+      "name": "cleaner",
+      "certificates": ["AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"],
+      "grants": [
+        {
+          "target": "records",
+          "tenants": ["tenant-a", "tenant-b"],
+          "methods": [
+            "/example.records.v1.RecordService/Get",
+            "/example.records.v1.RecordService/Delete"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "importer",
+      "secrets": ["BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"],
+      "grants": [
+        {
+          "target": "records",
+          "tenants": ["tenant-a"],
+          "methods": ["/example.records.v1.RecordService/Put"]
+        }
+      ]
+    }
+  ]
+}

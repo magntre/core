@@ -1,0 +1,313 @@
+package policy
+
+import (
+	"encoding/json/v2"
+	"strings"
+	"testing"
+
+	"github.com/magntre/core/internal/syntax"
+)
+
+const (
+	get    = "/example.v1.RecordService/Get"
+	put    = "/example.v1.RecordService/Put"
+	remove = "/example.v1.RecordService/Remove"
+)
+
+var (
+	certificate = syntax.SHA384([]byte("certificate"))
+	nextOne     = syntax.SHA384([]byte("next certificate"))
+	secret      = syntax.SHA384([]byte("secret"))
+)
+
+type object = map[string]any
+
+type list = []any
+
+func configuration() object {
+	return object{
+		"issuer": "core.example",
+		"targets": list{
+			object{"name": "records", "address": "records.internal:8443", "methods": list{get, put, remove}},
+			object{"name": "archive", "address": "[::1]:443", "methods": list{get, remove}},
+		},
+		"callers": list{
+			object{"name": "reader", "certificates": list{certificate, nextOne}, "grants": list{
+				object{"target": "records", "tenants": list{"tenant-a"}, "methods": list{get}},
+				object{"target": "records", "tenants": list{"tenant-b"}, "methods": list{put}},
+			}},
+			object{"name": "writer", "secrets": list{secret}, "grants": list{
+				object{"target": "records", "tenants": list{"tenant-a", "tenant-b"}, "methods": list{put}},
+			}},
+			object{"name": "idle", "secrets": list{nextSecret()}},
+		},
+	}
+}
+
+func nextSecret() string {
+	return syntax.SHA384([]byte("next secret"))
+}
+
+func target(file object, i int) object {
+	return file["targets"].(list)[i].(object)
+}
+
+func caller(file object, i int) object {
+	return file["callers"].(list)[i].(object)
+}
+
+func grantOf(file object, i, j int) object {
+	return caller(file, i)["grants"].(list)[j].(object)
+}
+
+func separate(methods, from list) list {
+	return list{object{"methods": methods, "from": from}}
+}
+
+func encode(t *testing.T, file object) []byte {
+	t.Helper()
+	data, err := json.Marshal(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+func TestAllowsOnlyWhatIsGranted(t *testing.T) {
+	policy, err := Parse(encode(t, configuration()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name, caller, audience, tenant string
+		methods                        []string
+		want                           bool
+	}{
+		{"one grant", "reader", "records", "tenant-a", []string{get}, true},
+		{"another grant of the same caller", "reader", "records", "tenant-b", []string{put}, true},
+		{"several tenants in a grant", "writer", "records", "tenant-b", []string{put}, true},
+		{"repeated method", "reader", "records", "tenant-a", []string{get, get}, true},
+		{"another target", "reader", "archive", "tenant-a", []string{get}, false},
+		{"another tenant", "reader", "records", "tenant-b", []string{get}, false},
+		{"another method", "reader", "records", "tenant-a", []string{put}, false},
+		{"one method too many", "reader", "records", "tenant-a", []string{get, put}, false},
+		{"another caller's grant", "writer", "records", "tenant-a", []string{get}, false},
+		{"no grant", "idle", "records", "tenant-a", []string{get}, false},
+		{"no method", "reader", "records", "tenant-a", nil, false},
+	}
+	for _, test := range cases {
+		found, ok := policy.Caller(test.caller)
+		if !ok {
+			t.Fatalf("%s: no caller %s", test.name, test.caller)
+		}
+		if got := found.Allows(test.audience, test.tenant, test.methods); got != test.want {
+			t.Errorf("%s: Allows = %v, want %v", test.name, got, test.want)
+		}
+	}
+	if _, found := policy.Caller("nobody"); found {
+		t.Error("found a caller that is not listed")
+	}
+	if targets, callers := policy.Size(); targets != 2 || callers != 3 {
+		t.Errorf("Size = %d, %d, want 2, 3", targets, callers)
+	}
+}
+
+func TestParseRefuses(t *testing.T) {
+	cases := map[string]struct {
+		change func(object)
+		want   string
+	}{
+		"no issuer":        {func(f object) { delete(f, "issuer") }, "issuer: must be"},
+		"issuer too long":  {func(f object) { f["issuer"] = strings.Repeat("a", 129) }, "issuer: must be"},
+		"target name":      {func(f object) { target(f, 1)["name"] = "a b" }, "targets[1].name: must be"},
+		"caller name":      {func(f object) { caller(f, 1)["name"] = "é" }, "callers[1].name: must be"},
+		"tenant":           {func(f object) { grantOf(f, 0, 1)["tenants"] = list{"a\x7f"} }, "callers[0].grants[1].tenants[0]: must be"},
+		"two targets":      {func(f object) { target(f, 1)["name"] = "records" }, "targets[1].name: another target"},
+		"two callers":      {func(f object) { caller(f, 1)["name"] = "reader" }, "callers[1].name: another caller"},
+		"no address":       {func(f object) { delete(target(f, 0), "address") }, "targets[0].address: must be"},
+		"no port":          {func(f object) { target(f, 0)["address"] = "records.internal" }, "targets[0].address"},
+		"no host":          {func(f object) { target(f, 0)["address"] = ":8443" }, "targets[0].address"},
+		"port zero":        {func(f object) { target(f, 0)["address"] = "host:0" }, "targets[0].address"},
+		"port too high":    {func(f object) { target(f, 0)["address"] = "host:65536" }, "targets[0].address"},
+		"port by name":     {func(f object) { target(f, 0)["address"] = "host:https" }, "targets[0].address"},
+		"space in host":    {func(f object) { target(f, 0)["address"] = "a b:443" }, "targets[0].address"},
+		"path in host":     {func(f object) { target(f, 0)["address"] = "host/path:443" }, "targets[0].address"},
+		"user in host":     {func(f object) { target(f, 0)["address"] = "user@host:443" }, "targets[0].address"},
+		"no methods":       {func(f object) { target(f, 1)["methods"] = list{} }, "targets[1].methods: must not be empty"},
+		"not a path":       {func(f object) { target(f, 1)["methods"] = list{get, "Put"} }, "targets[1].methods[1]: must be"},
+		"no credential":    {func(f object) { delete(caller(f, 2), "secrets") }, "callers[2]: must have"},
+		"both kinds":       {func(f object) { caller(f, 0)["secrets"] = list{syntax.SHA384(nil)} }, "callers[0]: must have"},
+		"short thumbprint": {func(f object) { caller(f, 0)["certificates"] = list{certificate[1:]} }, "callers[0].certificates[0]: must be a SHA-384"},
+		"padded digest":    {func(f object) { caller(f, 1)["secrets"] = list{secret[:63] + "="} }, "callers[1].secrets[0]: must be a SHA-384"},
+		"listed twice by one caller": {
+			func(f object) { caller(f, 0)["certificates"] = list{certificate, certificate} },
+			"callers[0].certificates[1]: listed before",
+		},
+		"listed by two callers": {
+			func(f object) { caller(f, 2)["secrets"] = list{secret} },
+			"callers[2].secrets[0]: listed before",
+		},
+		"listed as both kinds": {
+			func(f object) { caller(f, 1)["secrets"] = list{certificate} },
+			"callers[1].secrets[0]: listed before",
+		},
+		"unknown target": {func(f object) { grantOf(f, 0, 0)["target"] = "other" }, "callers[0].grants[0].target: no target"},
+		"unlisted method": {
+			func(f object) { grantOf(f, 0, 0)["methods"] = list{get, "/a.S/M"} },
+			"callers[0].grants[0].methods[1]: not a method the target lists",
+		},
+		"no tenants":       {func(f object) { grantOf(f, 0, 0)["tenants"] = list{} }, "callers[0].grants[0].tenants: must not be empty"},
+		"no grant methods": {func(f object) { delete(grantOf(f, 0, 0), "methods") }, "callers[0].grants[0].methods: must not be empty"},
+		"certificate only, held with a secret": {
+			func(f object) { target(f, 0)["certificateOnly"] = list{put} },
+			"callers[1].grants[0].methods[0]: only a certificate caller",
+		},
+		"certificate only, not listed": {
+			func(f object) { target(f, 0)["certificateOnly"] = list{"/a.S/M"} },
+			"targets[0].certificateOnly[0]: not a method the target lists",
+		},
+		"held together across grants and tenants": {
+			func(f object) { target(f, 0)["separate"] = separate(list{get}, list{remove, put}) },
+			"callers[0].grants[0].methods[0] and callers[0].grants[1].methods[0]: no caller may hold both, by targets[0].separate[0]",
+		},
+		"held together in one grant": {
+			func(f object) {
+				target(f, 0)["separate"] = separate(list{get}, list{put})
+				grantOf(f, 1, 0)["methods"] = list{get, put}
+			},
+			"callers[1].grants[0].methods[0] and callers[1].grants[0].methods[1]: no caller may hold both",
+		},
+		"held together across targets": {
+			func(f object) {
+				target(f, 1)["separate"] = separate(list{put}, list{remove})
+				grantOf(f, 1, 0)["target"] = "records"
+				caller(f, 1)["grants"] = append(caller(f, 1)["grants"].(list),
+					object{"target": "archive", "tenants": list{"tenant-c"}, "methods": list{remove}})
+				target(f, 1)["methods"] = list{put, remove}
+			},
+			"callers[1].grants[0].methods[0] and callers[1].grants[1].methods[0]: no caller may hold both, by targets[1].separate[0]",
+		},
+		"separation of an unlisted method": {
+			func(f object) { target(f, 1)["separate"] = separate(list{put}, list{get}) },
+			"targets[1].separate[0].methods[0]: not a method the target lists",
+		},
+		"separation with one side": {
+			func(f object) { target(f, 0)["separate"] = separate(list{get}, list{}) },
+			"targets[0].separate[0].from: must not be empty",
+		},
+		"method on both sides": {
+			func(f object) { target(f, 0)["separate"] = separate(list{remove}, list{remove}) },
+			"targets[0].separate[0]: a method is in both lists",
+		},
+	}
+	for name, test := range cases {
+		file := configuration()
+		test.change(file)
+		policy, err := Parse(encode(t, file))
+		switch {
+		case err == nil || policy != nil:
+			t.Errorf("%s: accepted", name)
+		case !strings.Contains(err.Error(), test.want):
+			t.Errorf("%s: error %q does not hold %q", name, err, test.want)
+		}
+	}
+}
+
+func TestParseAcceptsMarksThatHold(t *testing.T) {
+	file := configuration()
+	target(file, 0)["certificateOnly"] = list{get}
+	target(file, 0)["separate"] = separate(list{get}, list{remove})
+
+	if _, err := Parse(encode(t, file)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestParseAcceptsTheEndsOfThePortRange(t *testing.T) {
+	for _, address := range []string{"host:1", "host:65535"} {
+		file := configuration()
+		target(file, 0)["address"] = address
+
+		if _, err := Parse(encode(t, file)); err != nil {
+			t.Errorf("%s: %v", address, err)
+		}
+	}
+}
+
+func TestParseReportsEveryProblem(t *testing.T) {
+	file := configuration()
+	file["issuer"] = ""
+	grantOf(file, 0, 0)["target"] = "other"
+
+	_, err := Parse(encode(t, file))
+
+	if err == nil || !strings.Contains(err.Error(), "issuer:") || !strings.Contains(err.Error(), "grants[0].target:") {
+		t.Errorf("error = %v", err)
+	}
+}
+
+func TestParseNamesTheLineOfADecodingProblem(t *testing.T) {
+	cases := map[string]struct{ file, want string }{
+		"not JSON":               {"{\n  \"issuer\": MARKER\n}", "line 2: not valid JSON"},
+		"cut short":              {"{\n  \"issuer\": \"MARKER", "line 2: not valid JSON"},
+		"empty":                  {"", "line 1: not valid JSON"},
+		"two documents":          {"{}\n{\"MARKER\": 1}", "line 2: not valid JSON"},
+		"unknown member":         {"{\n  \"issuer\": \"a\",\n  \"MARKER\": 1\n}", "line 3: unknown member"},
+		"unknown nested member":  {"{\"callers\": [\n  {\n    \"MARKER\": []}]}", "line 3: unknown member"},
+		"member in another case": {"{\n  \"Issuer\": \"MARKER\"}", "line 2: unknown member"},
+		"repeated member":        {"{\n  \"issuer\": \"a\",\n  \"issuer\": \"MARKER\"}", "line 3: a member is repeated"},
+		"wrong type":             {"{\n  \"issuer\": [\"MARKER\"]}", "line 2: a value has the wrong type"},
+		"not an object":          {"\"MARKER\"", "line 1: a value has the wrong type"},
+	}
+	for name, test := range cases {
+		_, err := Parse([]byte(test.file))
+		switch {
+		case err == nil:
+			t.Errorf("%s: accepted", name)
+		case err.Error() != test.want:
+			t.Errorf("%s: error %q, want %q", name, err, test.want)
+		}
+	}
+}
+
+func TestParseNeverRepeatsAValue(t *testing.T) {
+	const marker = "MARKER"
+	spoiled := func(value string) string { return marker + " " + value }
+	var spoil func(value any) any
+	spoil = func(value any) any {
+		switch value := value.(type) {
+		case string:
+			return spoiled(value)
+		case list:
+			changed := list{}
+			for _, item := range value {
+				changed = append(changed, spoil(item), spoil(item))
+			}
+			return changed
+		case object:
+			changed := object{}
+			for name, member := range value {
+				changed[name] = spoil(member)
+			}
+			return changed
+		}
+		return value
+	}
+	file := configuration()
+	target(file, 0)["certificateOnly"] = list{put}
+	target(file, 0)["separate"] = separate(list{get}, list{put})
+	repeated := configuration()
+	repeated["targets"] = list{target(repeated, 0), target(repeated, 0)}
+	for _, i := range []int{0, 1} {
+		target(repeated, i)["name"] = marker
+		caller(repeated, i)["name"] = marker
+		grantOf(repeated, i, 0)["target"] = marker
+	}
+
+	for name, changed := range map[string]any{"every value": spoil(file), "repeated names": repeated} {
+		_, err := Parse(encode(t, changed.(object)))
+		if err == nil || strings.Contains(err.Error(), marker) {
+			t.Errorf("%s: error = %v", name, err)
+		}
+	}
+}

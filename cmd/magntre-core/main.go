@@ -1,19 +1,82 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
+	"strings"
+
+	"github.com/magntre/core/internal/policy"
+)
+
+const (
+	usage         = "usage: magntre-core check <file>\n       magntre-core thumbprint < certificate.pem\n       magntre-core secret-digest < secret"
+	maxInputBytes = 64 << 10
 )
 
 func main() {
-	os.Exit(run(os.Args[1:], os.Stderr))
+	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
 
-func run(args []string, stderr io.Writer) int {
-	if len(args) > 0 {
-		fmt.Fprintln(stderr, "unknown command")
+func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	var command func() (string, error)
+	switch {
+	case len(args) == 2 && args[0] == "check":
+		command = func() (string, error) { return check(args[1]) }
+	case len(args) == 1 && args[0] == "thumbprint":
+		command = func() (string, error) { return thumbprint(stdin) }
+	case len(args) == 1 && args[0] == "secret-digest":
+		command = func() (string, error) { return secretDigest(stdin) }
+	default:
+		if len(args) > 0 {
+			fmt.Fprintln(stderr, "unknown command")
+		}
+		fmt.Fprintln(stderr, usage)
+		return 2
 	}
-	fmt.Fprintln(stderr, "usage: magntre-core <command>")
-	return 2
+	result, err := command()
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	fmt.Fprintln(stdout, result)
+	return 0
+}
+
+func check(path string) (string, error) {
+	loaded, err := policy.Load(path)
+	if err != nil {
+		return "", err
+	}
+	targets, callers := loaded.Size()
+	return fmt.Sprintf("ok: targets %d, callers %d", targets, callers), nil
+}
+
+func thumbprint(stdin io.Reader) (string, error) {
+	data, err := read(stdin)
+	if err != nil {
+		return "", err
+	}
+	return policy.CertificateThumbprint(data)
+}
+
+func secretDigest(stdin io.Reader) (string, error) {
+	data, err := read(stdin)
+	if err != nil {
+		return "", err
+	}
+	line := strings.TrimSuffix(strings.TrimSuffix(string(data), "\n"), "\r")
+	return policy.SecretDigest(line)
+}
+
+func read(stdin io.Reader) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(stdin, maxInputBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxInputBytes {
+		return nil, errors.New("the input is too long")
+	}
+	return data, nil
 }
