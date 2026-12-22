@@ -3,7 +3,7 @@
 Tools run in containers, never directly on the host. Requirements: Docker with
 the Compose plugin.
 
-    ./dev check            format, proto lint, generated code, modules, vet, build and tests
+    ./dev check            format, proto files, generated code, modules, vet, build and tests
     ./dev go test ./...    any go command
     ./dev buf generate     any buf command
 
@@ -24,6 +24,17 @@ is edited by hand. After a change to a `.proto` file:
 
 `./dev check` fails on a lint or format finding, and when `gen/` differs from
 what the proto files make. The generators are `tool` lines of `go.mod`.
+
+## Breaking changes
+
+`./dev check` compares the proto files with those of `origin/main` and fails on
+a change that would break code already built from them. It reads `origin/main`
+as your clone last fetched it, so run `git fetch` when a finding looks wrong,
+and rebase if `main` has moved. It needs a clone, not a linked worktree.
+
+A break needs an ADR (see [the specifications](../spec/README.md)). The pull
+request that brings the ADR also names the rule and the file under
+`breaking.ignore_only` in `buf.yaml`, and the next one removes them.
 
 ## Pins
 
@@ -49,7 +60,8 @@ update until the `go` line of `go.mod` is edited.
 
 ## CI
 
-CI has one job, `build`, which runs `./dev check`. A run stays within two
+CI has one job, `build`, which fetches `main` for the comparison above and runs
+`./dev check`. A run stays within two
 minutes. A change that adds noticeable time says why in its pull request.
 
 ## Testing
