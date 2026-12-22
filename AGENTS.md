@@ -25,7 +25,8 @@ isn't in that list, it is a plugin.
   contract with plugins in other languages. No breaking change to them without
   an ADR.
 - Refuse by default. Nothing is allowed unless the operator's configuration
-  grants it, and the tenant is never taken from a field of a request.
+  grants it. A plugin never takes the tenant from a field of a request, and the
+  core mints only for a tenant that the caller is granted.
 - Never log, trace or return a token, a credential or a key. The signing key
   lives in a file, never in an image, a repository or a database.
 - No state at runtime in v1: a static operator configuration file and a signing
@@ -63,5 +64,7 @@ isn't in that list, it is a plugin.
 Read the `README.md` in a folder before working in its area:
 
 - `docs/architecture/`: the ADRs. Before any design decision.
+- `docs/spec/`: the contracts with plugins. Before changing a token, a key set
+  or how a connection is made.
 - `docs/dev/`: tooling, CI, testing and module licenses. Before running tools,
   adding a module or writing tests.
