@@ -84,7 +84,7 @@ func TestSign(t *testing.T) {
 		t.Fatalf("%d parts", len(parts))
 	}
 
-	wantHeader := `{"alg":"ML-DSA-87","kid":"` + keyID(key.PublicKey()) + `","typ":"magntre+jwt"}`
+	wantHeader := `{"alg":"ML-DSA-87","kid":"` + KeyID(key.PublicKey()) + `","typ":"magntre+jwt"}`
 	if got := string(decodePart(t, parts[0])); got != wantHeader {
 		t.Errorf("header %s", got)
 	}
@@ -232,7 +232,7 @@ func TestKeyID(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := keyID(public), "r_Gno1W5EoLyUeKa74r5cPH0nezYvB-wL-iRT-JOWR6KsR9X_eZuRZxLbxat64rp"; got != want {
+	if got, want := KeyID(public), "r_Gno1W5EoLyUeKa74r5cPH0nezYvB-wL-iRT-JOWR6KsR9X_eZuRZxLbxat64rp"; got != want {
 		t.Errorf("got %s, want %s", got, want)
 	}
 }

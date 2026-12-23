@@ -2,7 +2,8 @@
 
 The core reads one JSON file when it starts, which says who may get a token for
 what (ADR 0003). [example.json](example.json) is a complete file. Its
-thumbprint and digest are placeholders that match no credential.
+thumbprint and digest are placeholders that match no credential, and the files
+it names are yours to make.
 
 The core does not serve requests yet: the commands below check the file and make
 the values that go into it.
@@ -38,6 +39,62 @@ once in the whole file. The grants of a caller add up.
 `from`, counting all its grants, whichever target or tenant they are for. It
 does not catch two callers whose credentials were given to one process.
 
+## The server
+
+The optional member `server` says where the core listens and names the files it
+serves with. The core does not serve requests yet, but `check` reads them
+already.
+
+| Member | Meaning |
+|---|---|
+| `server.listen` | the host and port to listen on |
+| `server.certificate` | the server certificate, then the certificates that issued it |
+| `server.key` | the private key of the server certificate |
+| `server.callerCAs` | the CA certificates that caller certificates chain to |
+| `server.signingKey` | the private key that signs tokens |
+| `server.publishedKeys` | optional: a list of public key files to publish as well as the public key of `server.signingKey`, which is always published |
+
+Every path is absolute and every file is PEM. A private key is in PKCS#8, not
+encrypted, ML-DSA-87 in the seed only form, and gives its group and others no
+permission: `chmod 600` or stricter. No other file named here may be writable by
+its group or others. Protect the directories too: whoever can replace one of
+these files controls the core.
+
+With OpenSSL 3.5 or later, a private key and its public key are made so:
+
+    (umask 077; openssl genpkey -algorithm ML-DSA-87 \
+        -provparam ml-dsa.output_formats=seed-only -out signing.key)
+    openssl pkey -in signing.key -pubout -out signing.pub
+
+The certificates have to keep these rules:
+
+- Every certificate in `server.certificate` and `server.callerCAs` has an
+  ML-DSA-87 key and an ML-DSA-87 signature.
+- The server certificate is within its dates, is not a CA certificate, and its
+  extended key usage is server authentication and no other. Callers check its
+  name against the host they connect to.
+- Its CA issues nothing else: `server.certificate` must not chain to a
+  certificate in `server.callerCAs`.
+- Every certificate in `server.callerCAs` is a CA certificate.
+
+To renew the server certificate, replace the files, run `check` and restart.
+
+### Replacing the signing key
+
+Verifiers keep the published keys for a while, so a new key is published before
+it signs. Run `check` before every restart, and count each wait from when the
+core is up again.
+
+1. Make the new key, add its public key to `server.publishedKeys`, restart and
+   wait 10 minutes.
+2. Name the new key in `server.signingKey`, put the old public key in
+   `server.publishedKeys` in place of the new one, restart and wait 6 minutes.
+3. Remove the old public key and restart.
+
+A key that is no longer safe is instead replaced at once: name the new key in
+`server.signingKey`, publish the old one nowhere and restart. Tokens signed with
+it stop passing within 10 minutes.
+
 ## Commands
 
     magntre-core check <file>
@@ -48,15 +105,19 @@ does not catch two callers whose credentials were given to one process.
 without repeating a value. A file that does not decode (bad JSON, an unknown or
 repeated member, a value of the wrong type) is the exception: only the first
 such problem is reported, by its line. `check` exits with 1 when the file is
-refused. It does not look at certificates, so it cannot tell that one has
-expired.
+refused.
+
+With a `server` member `check` also reads the files it names, and prints the
+ids of the published keys and when each certificate of `server` expires. It
+refuses a server certificate outside its dates, but only prints the date of a CA
+of callers. It does not see the callers' certificates, so it cannot tell that one
+of them has expired. Run it as the user that runs the core.
 
 `thumbprint` takes one caller certificate in PEM, not a chain and not a CA
 certificate. It must have an ML-DSA-87 key and an ML-DSA-87 signature, and its
 extended key usage must be client authentication and no other
 (`extendedKeyUsage = clientAuth` in an OpenSSL extension file). A listed
-certificate must also chain to the CA of caller certificates, which is
-configured once the core serves requests.
+certificate must also chain to a CA in `server.callerCAs`.
 
 ## Credentials
 

@@ -36,6 +36,29 @@ func ParseKeySet(data []byte, fetched time.Time) (*KeySet, error) {
 	return set, nil
 }
 
+type webKey struct {
+	Algorithm string `json:"alg"`
+	KeyID     string `json:"kid"`
+	Type      string `json:"kty"`
+	Public    string `json:"pub"`
+}
+
+func EncodeKeySet(keys ...*mldsa.PublicKey) ([]byte, error) {
+	if len(keys) == 0 {
+		return nil, errors.New("token: a key set needs a key")
+	}
+	var document struct {
+		Keys []webKey `json:"keys"`
+	}
+	for _, key := range keys {
+		if key == nil || key.Parameters() != mldsa.MLDSA87() {
+			return nil, errors.New("token: a published key is not " + algorithm)
+		}
+		document.Keys = append(document.Keys, webKey{algorithm, KeyID(key), keyType, syntax.EncodeBase64(key.Bytes())})
+	}
+	return json.Marshal(document)
+}
+
 func publicKey(members map[string]jsontext.Value) (string, *mldsa.PublicKey, bool) {
 	if text(members["kty"]) != keyType || text(members["alg"]) != algorithm {
 		return "", nil, false
@@ -48,7 +71,7 @@ func publicKey(members map[string]jsontext.Value) (string, *mldsa.PublicKey, boo
 	if err != nil {
 		return "", nil, false
 	}
-	id := keyID(public)
+	id := KeyID(public)
 	return id, public, text(members["kid"]) == id
 }
 

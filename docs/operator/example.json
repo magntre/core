@@ -1,5 +1,13 @@
 {
   "issuer": "core.example",
+  "server": {
+    "listen": "0.0.0.0:8443",
+    "certificate": "/etc/magntre-core/server.pem",
+    "key": "/etc/magntre-core/server.key",
+    "callerCAs": "/etc/magntre-core/callers.pem",
+    "signingKey": "/etc/magntre-core/signing.key",
+    "publishedKeys": []
+  },
   "targets": [
     {
       "name": "records",

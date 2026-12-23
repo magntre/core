@@ -6,8 +6,10 @@ import (
 	"io"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/magntre/core/internal/policy"
+	"github.com/magntre/core/internal/serverfiles"
 )
 
 const (
@@ -50,7 +52,31 @@ func check(path string) (string, error) {
 		return "", err
 	}
 	targets, callers := loaded.Size()
-	return fmt.Sprintf("ok: targets %d, callers %d", targets, callers), nil
+	report := []string{fmt.Sprintf("ok: targets %d, callers %d", targets, callers)}
+	if server, found := loaded.Server(); found {
+		now := time.Now()
+		files, err := serverfiles.Load(server, now)
+		if err != nil {
+			return "", err
+		}
+		report = append(report, describe(files, now)...)
+	}
+	return strings.Join(report, "\n"), nil
+}
+
+func describe(files *serverfiles.Loaded, now time.Time) []string {
+	lines := []string{"signing key " + files.KeyIDs[0]}
+	for _, id := range files.KeyIDs[1:] {
+		lines = append(lines, "published key "+id)
+	}
+	for _, expiry := range files.Expiries {
+		verb := " expires "
+		if now.After(expiry.At) {
+			verb = " expired "
+		}
+		lines = append(lines, expiry.Place+verb+expiry.At.UTC().Format(time.RFC3339))
+	}
+	return lines
 }
 
 func thumbprint(stdin io.Reader) (string, error) {
