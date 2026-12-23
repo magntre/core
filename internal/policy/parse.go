@@ -68,13 +68,25 @@ func Parse(data []byte) (*Policy, error) {
 	for i, target := range file.Targets {
 		check.target(fmt.Sprintf("targets[%d]", i), target)
 	}
-	policy := &Policy{targets: len(file.Targets), callers: map[string]*Caller{}}
+	policy := &Policy{
+		targets:      len(file.Targets),
+		callers:      map[string]*Caller{},
+		certificates: map[string]*Caller{},
+		secrets:      map[string]*Caller{},
+	}
 	for i, entry := range file.Callers {
 		place := fmt.Sprintf("callers[%d]", i)
 		if policy.callers[entry.Name] != nil {
 			check.refuse(place+".name", "another caller has this name")
 		}
-		policy.callers[entry.Name] = check.caller(place, entry)
+		caller := check.caller(place, entry)
+		policy.callers[entry.Name] = caller
+		for _, thumbprint := range entry.Certificates {
+			policy.certificates[thumbprint] = caller
+		}
+		for _, digest := range entry.Secrets {
+			policy.secrets[digest] = caller
+		}
 	}
 	if err := errors.Join(check.problems...); err != nil {
 		return nil, err
@@ -175,7 +187,7 @@ func (c *checker) caller(place string, entry callerEntry) *Caller {
 	c.digests(place+".certificates", entry.Certificates)
 	c.digests(place+".secrets", entry.Secrets)
 
-	caller := &Caller{held: map[permission]bool{}}
+	caller := &Caller{name: entry.Name, held: map[permission]bool{}}
 	granted := map[string]string{}
 	for i, grant := range entry.Grants {
 		c.grant(fmt.Sprintf("%s.grants[%d]", place, i), entry, grant, caller, granted)

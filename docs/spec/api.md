@@ -18,18 +18,21 @@ A caller authenticates with a certificate or with a secret, whichever the
 operator configured for it, and never both.
 
 - A certificate caller presents its certificate, which chains to the CA of
-  caller certificates, in the TLS handshake. The core checks its validity dates
-  on every request, so a connection that outlives the certificate is refused
-  too.
+  caller certificates, in the TLS handshake, and sends no `authorization`
+  entry. The core checks the validity dates of the certificate and of its chain
+  on every request, with no allowance for a difference between clocks, so a
+  connection that outlives one of them is refused too. After renewing its
+  certificate a caller opens a new connection.
 - A secret caller sends one gRPC metadata entry `authorization` with each
   request. Its value is the word `Secret`, spelled with that capital, one space
   and the 43 characters of the secret. It MUST send the secret only to the core,
   never to a target.
 
 On a call that requires authentication the core refuses, with
-`UNAUTHENTICATED`, a request that presents neither or both, and one with a
-certificate that its configuration does not list, whatever secret comes with
-it.
+`UNAUTHENTICATED`, a request that presents neither a certificate nor a secret,
+one with a certificate and any `authorization` entry, one with a certificate
+that breaks the [TLS rules](token.md#tls), is outside its dates or is not
+listed, and one with a secret that is not sent as above or is not listed.
 
 ## Mint
 
