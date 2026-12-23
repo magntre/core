@@ -140,9 +140,6 @@ func jwk(public *mldsa.PublicKey) map[string]any {
 
 func keySet(t testing.TB, fetched time.Time, keys ...map[string]any) *KeySet {
 	t.Helper()
-	if keys == nil {
-		keys = []map[string]any{}
-	}
 	set, err := ParseKeySet([]byte(jsonOf(t, map[string]any{"keys": keys})), fetched)
 	if err != nil {
 		t.Fatal(err)

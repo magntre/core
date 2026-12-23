@@ -33,6 +33,9 @@ func ParseKeySet(data []byte, fetched time.Time) (*KeySet, error) {
 			set.keys[id] = public
 		}
 	}
+	if len(set.keys) == 0 {
+		return nil, errors.New("token: the key set holds no key that can be used")
+	}
 	return set, nil
 }
 

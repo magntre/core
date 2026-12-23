@@ -26,9 +26,12 @@ func TestParseKeySetIgnoresKeysItCannotUse(t *testing.T) {
 	}
 	now := time.Unix(testNow, 0)
 	for name, key := range ignored {
-		set := keySet(t, now, key)
-		if len(set.keys) != 0 || set.usable(now) {
+		document := jsonOf(t, map[string]any{"keys": []any{key}})
+		if _, err := ParseKeySet([]byte(document), now); err == nil {
 			t.Errorf("%s: kept", name)
+		}
+		if set := keySet(t, now, key, jwk(public)); len(set.keys) != 1 {
+			t.Errorf("%s: %d keys beside a good one", name, len(set.keys))
 		}
 	}
 	set := keySet(t, now, changed("kty", "EC"), jwk(public), map[string]any{"use": "sig"})
@@ -58,6 +61,7 @@ func TestParseKeySetFails(t *testing.T) {
 		"an array":              "[]",
 		"no keys":               "{}",
 		"null keys":             `{"keys":null}`,
+		"an empty list":         `{"keys":[]}`,
 		"a key that is text":    `{"keys":["a"]}`,
 		"duplicate member":      `{"keys":[],"keys":[]}`,
 	}

@@ -44,9 +44,9 @@ Every other certificate is issued by the certificate `authority`.
 1. Make a verifier for `issuer` and `audience`, with its clock at `now`.
 2. Give it the key set `keySets[keySet]`, fetched `keySetAge` seconds before
    `now`. When the value is `null`, or the fetch of that document would fail (the
-   specification says when, for example a `priv` member), the verifier holds no
-   set. A document with no key the verifier may use gives no usable set either.
-   Every fetch the verifier makes returns that document with that age.
+   specification says when, for example a `priv` member or no key the verifier
+   may use), the verifier holds no set. Every fetch the verifier makes returns
+   that document with that age.
 3. Verify a call with `authorization`, `method` and the connection. With
    `certificate`, the verified chain is that certificate followed by
    `authority`.
