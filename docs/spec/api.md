@@ -78,8 +78,7 @@ fewer.
 A grant may hold the caller to some values with `only` ([ADR
 0010](../architecture/adr/0010-grants-can-hold-a-caller-to-some-values.md)),
 and the token then carries the restriction, in a claim `only` under a `typ` of
-its own. The [token specification](token.md) gets their form together with the
-verifier that reads them. For each method the core takes the caller's grants
+its own, as the [token specification](token.md#restrictions) says. For each method the core takes the caller's grants
 for that target and tenant whose scopes hold it. When one of them has no
 `only`, the method is unrestricted. Otherwise an object passes when it passes
 the `only` of any of them. The caller does not choose among its grants and

@@ -57,7 +57,7 @@ Exactly these three members:
 |---|---|
 | `alg` | `ML-DSA-87` |
 | `kid` | the thumbprint of the signing key (see Keys) |
-| `typ` | `magntre+jwt` |
+| `typ` | `magntre+jwt`, or `magntre-restricted+jwt` for a [restricted](#restrictions) token |
 
 ### Claims
 
@@ -72,6 +72,7 @@ Exactly these three members:
 | `exp` | integer, seconds since the epoch |
 | `jti` | string, 128 random bits in base64url |
 | `cnf` | object, present when the caller authenticated with a certificate |
+| `only` | array of rules, present in a [restricted](#restrictions) token and in no other |
 
 `iss`, `aud`, `sub`, `tenant` and `jti` are 1 to 128 ASCII characters from 0x21
 to 0x7E. `cnf` is an object with exactly one member, the string `x5t#S384`: the
@@ -79,14 +80,40 @@ base64url SHA-384, 64 characters, of the DER encoding of the caller's leaf
 certificate. It is the confirmation of RFC 8705 with SHA-384, and this document
 defines the member. Another way to confirm a caller takes a new `typ`.
 
-Every claim but `cnf` is required, and a required claim that is null is
-malformed. A verifier ignores a claim it does not know, whatever its value, and
-never ignores `cnf`.
+Every claim but `cnf` and `only` is required, and a required claim that is null
+is malformed. A verifier ignores a claim it does not know, whatever its value,
+and never ignores `cnf` or `only`.
 
 A method path is `/`, a service, `/` and a method. The service is one or more
 identifiers joined by dots, the method is one identifier, and an identifier is
 `[A-Za-z_][A-Za-z0-9_]*`. A token lists at most 16 methods, and with long names
 the limit of 8192 bytes allows fewer.
+
+### Restrictions
+
+A restricted token holds its caller to some values on every method it lists (ADR
+0010). It has the `typ` `magntre-restricted+jwt` and the claim `only`. A token
+with one and not the other is malformed.
+
+    "only": [
+      {"example.name": {"prefix": ["a."], "equals": ["b"]}},
+      {"example.name": {"equals": ["c"]}, "example.kind": {"equals": ["x"]}}
+    ]
+
+`only` is an array of one or more rules. A rule is an object with one member or
+more: the name of a *dimension*, 1 to 128 ASCII characters from 0x21 to 0x7E,
+and its matcher. A matcher is an object with `equals`, `prefix` or both, and no
+other member, each an array of one or more strings that are not empty. Anything
+else in `only` makes the token malformed, so that a verifier never passes over a
+kind of match that it does not know.
+
+A value matches a matcher when it is one of `equals` or starts with one of
+`prefix`, compared byte for byte as UTF-8. A rule passes an object when the
+object has, for every dimension of the rule, a value that matches. An object
+passes a token when one rule passes it.
+
+What a dimension is checked against, and in which spelling, is said by the
+contract of the plugin and not by this document.
 
 ### Lifetime
 
@@ -102,6 +129,9 @@ The core:
 - mints a token without `cnf` only for a caller that its configuration lists
   without a certificate;
 - mints only for a target, tenant and methods that the caller is granted;
+- mints a restricted token when the caller's grants hold it to values, as the
+  [core's API](api.md#mint) says, and only for methods that the target has said
+  enforce every dimension in `only`;
 - refuses to mint a token that would pass 8192 bytes.
 
 How a caller authenticates, the call that mints and its refusals are defined
@@ -122,8 +152,9 @@ reach the target more than once; the token does not prevent that.
 ## Verifying
 
 A verifier is configured with the issuer it expects, its own name, the address
-of the core, the CA of the core's server certificate and the CA of caller
-certificates. None of these comes from a request.
+of the core, the CA of the core's server certificate, the CA of caller
+certificates and which of its methods enforce which dimensions. None of these
+comes from a request.
 
 A verifier checks in this order and reports the first failure.
 
@@ -143,6 +174,7 @@ A verifier checks in this order and reports the first failure.
 | `aud` is the verifier's own name | `WRONG_AUDIENCE` |
 | With `cnf`: the connection presents that certificate | `BINDING_MISMATCH` |
 | The called method is in `methods` | `METHOD_NOT_LISTED` |
+| With `only`: the called method enforces every dimension it names | `RESTRICTION_NOT_ENFORCED` |
 
 The 30 seconds allow for clock difference and do not count in the lifetime
 limit. Strings are compared byte for byte.
@@ -150,11 +182,29 @@ limit. Strings are compared byte for byte.
 The verifier takes the tenant only from the token, never from a field of a
 request, and the target serves the call only within that tenant. It never accepts a call it cannot verify.
 
+### Asking about an object
+
+A method that enforces a dimension asks its verifier about each object it acts
+on or returns, with all of that object's values at once, and does so before it
+acts. A dimension without a value, or with an empty one, matches nothing. Where
+a request names several objects, or several values of one dimension, each is
+asked about, and one that does not pass refuses the call. A token without `only`
+passes every object.
+
+| Check | Reason |
+|---|---|
+| A rule of `only` passes the object | `RESTRICTED` |
+
+The contract of the plugin says what a method that names no object, one that
+lists them for example, does with a restricted token: return only what passes,
+or refuse.
+
 ### Refusals
 
 The gRPC status is `UNAVAILABLE` for `KEY_SET_UNAVAILABLE`,
-`PERMISSION_DENIED` for `METHOD_NOT_LISTED` and `UNAUTHENTICATED` for every
-other reason. The reason is sent in the trailer `magntre-token-reason`.
+`PERMISSION_DENIED` for `METHOD_NOT_LISTED`, `RESTRICTION_NOT_ENFORCED` and
+`RESTRICTED`, and `UNAUTHENTICATED` for every other reason. The reason is sent
+in the trailer `magntre-token-reason`.
 
 After `EXPIRED` or `UNKNOWN_KEY` a caller MAY ask for a new token and try once
 more. After `KEY_SET_UNAVAILABLE` it MAY retry the call, waiting longer each
@@ -165,8 +215,10 @@ cannot fill its log, it MAY limit the lines, for each reason on its own and to
 no fewer than one a second, and it then says in its next line for that reason
 how many it left out. It takes claims into a log only after the signature
 verified, and the log of such a refusal then holds `sub` and `jti`, and `iat`
-and `exp` for `BAD_LIFETIME`, `EXPIRED` and `NOT_YET_VALID`. It MUST NOT log,
-trace or return a token.
+and `exp` for `BAD_LIFETIME`, `EXPIRED` and `NOT_YET_VALID`. For
+`RESTRICTION_NOT_ENFORCED` and `RESTRICTED` it also holds the names of the
+dimensions, and never a value of an object or of `only`. It MUST NOT log, trace
+or return a token.
 
 ## Keys
 

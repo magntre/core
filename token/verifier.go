@@ -33,6 +33,7 @@ type Request struct {
 type Verifier struct {
 	issuer   string
 	audience string
+	enforced Dimensions
 	keys     KeySource
 	now      func() time.Time
 }
@@ -44,14 +45,18 @@ type compactToken struct {
 	signed    []byte
 }
 
-func NewVerifier(issuer, audience string, keys KeySource, now func() time.Time) (*Verifier, error) {
+func NewVerifier(issuer, audience string, enforced Dimensions, keys KeySource, now func() time.Time) (*Verifier, error) {
 	if !syntax.IsIdentity(issuer) || !syntax.IsIdentity(audience) {
 		return nil, errors.New("token: the issuer and the audience must be names a token can hold")
 	}
 	if keys == nil || now == nil {
 		return nil, errors.New("token: a verifier needs a key source and a clock")
 	}
-	return &Verifier{issuer: issuer, audience: audience, keys: keys, now: now}, nil
+	declared, err := enforced.checked()
+	if err != nil {
+		return nil, err
+	}
+	return &Verifier{issuer: issuer, audience: audience, enforced: declared, keys: keys, now: now}, nil
 }
 
 func (v *Verifier) Verify(ctx context.Context, request Request) (Claims, error) {
@@ -66,18 +71,18 @@ func (v *Verifier) Verify(ctx context.Context, request Request) (Claims, error) 
 	if !ok {
 		return Claims{}, refuse(ReasonMalformed)
 	}
-	kid, ok := headerKeyID(compact.header)
+	head, ok := parseHeader(compact.header)
 	if !ok {
 		return Claims{}, refuse(ReasonMalformed)
 	}
-	key := v.find(ctx, keys, kid)
+	key := v.find(ctx, keys, head.KeyID)
 	if key == nil {
 		return Claims{}, refuse(ReasonUnknownKey)
 	}
 	if mldsa.Verify(key, compact.signed, compact.signature, nil) != nil {
 		return Claims{}, refuse(ReasonBadSignature)
 	}
-	return v.checkClaims(compact.body, request)
+	return v.checkClaims(compact.body, head.Type == restrictedTokenType, request)
 }
 
 func (v *Verifier) find(ctx context.Context, keys *KeySet, kid string) *mldsa.PublicKey {
@@ -91,7 +96,7 @@ func (v *Verifier) find(ctx context.Context, keys *KeySet, kid string) *mldsa.Pu
 	return refreshed.keys[kid]
 }
 
-func (v *Verifier) checkClaims(body []byte, request Request) (Claims, error) {
+func (v *Verifier) checkClaims(body []byte, restricted bool, request Request) (Claims, error) {
 	var wire payload
 	if json.Unmarshal(body, &wire) != nil {
 		return Claims{}, refuse(ReasonMalformed)
@@ -100,7 +105,7 @@ func (v *Verifier) checkClaims(body []byte, request Request) (Claims, error) {
 	now := v.now().Unix()
 	var reason Reason
 	switch {
-	case !complete || claims.checkLimits() != nil:
+	case !complete || claims.checkLimits() != nil || restricted != (claims.Only != nil):
 		reason = ReasonMalformed
 	case claims.checkLifetime() != nil:
 		reason = ReasonBadLifetime
@@ -117,9 +122,19 @@ func (v *Verifier) checkClaims(body []byte, request Request) (Claims, error) {
 	case !slices.Contains(claims.Methods, request.Method):
 		reason = ReasonMethodNotListed
 	default:
-		return claims, nil
+		return v.checkRestriction(claims, request.Method)
 	}
 	return Claims{}, refuseSigned(reason, claims)
+}
+
+func (v *Verifier) checkRestriction(claims Claims, method string) (Claims, error) {
+	missing := v.enforced.missing(method, claims.Only)
+	if len(missing) == 0 {
+		return claims, nil
+	}
+	refusal := refuseSigned(ReasonRestrictionNotEnforced, claims)
+	refusal.Dimensions = missing
+	return Claims{}, refusal
 }
 
 func split(authorization []string) (compactToken, bool) {
@@ -145,10 +160,11 @@ func split(authorization []string) (compactToken, bool) {
 	return compactToken{header: decoded[0], body: decoded[1], signature: decoded[2], signed: []byte(signed)}, true
 }
 
-func headerKeyID(encoded []byte) (string, bool) {
+func parseHeader(encoded []byte) (header, bool) {
 	var h header
 	if json.Unmarshal(encoded, &h, json.RejectUnknownMembers(true)) != nil {
-		return "", false
+		return header{}, false
 	}
-	return h.KeyID, h.Algorithm == algorithm && h.Type == tokenType && h.KeyID != ""
+	known := h.Type == tokenType || h.Type == restrictedTokenType
+	return h, known && h.Algorithm == algorithm && h.KeyID != ""
 }

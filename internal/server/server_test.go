@@ -244,7 +244,7 @@ func TestBothKindsOfCallerMint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	verifier, err := token.NewVerifier("core.example", "records", keys{set}, time.Now)
+	verifier, err := token.NewVerifier("core.example", "records", nil, keys{set}, time.Now)
 	if err != nil {
 		t.Fatal(err)
 	}

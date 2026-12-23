@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -26,6 +27,8 @@ const (
 	testIssuer   = "core"
 	testAudience = "target"
 	testMethod   = "/example.v1.Service/Method"
+
+	otherMethod = "/example.v1.Service/Other"
 )
 
 var (
@@ -33,6 +36,8 @@ var (
 	authority   = testCertificate("authority")
 
 	otherCertificate = testCertificate("other")
+
+	testDimensions = Dimensions{"example.name": {testMethod}, "example.kind": {testMethod}}
 )
 
 func testCertificate(name string) []byte {
@@ -78,6 +83,7 @@ type attempt struct {
 	method        string
 	keySet        string
 	keySetAge     time.Duration
+	object        map[string]string
 }
 
 func keySetDocuments(t testing.TB) map[string]any {
@@ -205,11 +211,26 @@ func (a *attempt) request(t testing.TB) Request {
 
 func newVerifier(t testing.TB, keys KeySource, now time.Time) *Verifier {
 	t.Helper()
-	verifier, err := NewVerifier(testIssuer, testAudience, keys, func() time.Time { return now })
+	verifier, err := NewVerifier(testIssuer, testAudience, testDimensions, keys, func() time.Time { return now })
 	if err != nil {
 		t.Fatal(err)
 	}
 	return verifier
+}
+
+func permitted(claims Claims, err error, object map[string]string) error {
+	if err != nil || object == nil {
+		return err
+	}
+	return claims.Permit(object)
+}
+
+func restrictedTo(rules ...any) func(*attempt) {
+	return all(headerMember("typ", "magntre-restricted+jwt"), claim("only", rules))
+}
+
+func asking(object map[string]string) func(*attempt) {
+	return func(a *attempt) { a.object = object }
 }
 
 func reasonOf(t testing.TB, err error) Reason {
@@ -343,7 +364,7 @@ func verifierCases(t testing.TB) map[string]struct {
 	wrongIssuer := claim("iss", "other")
 	wrongAudience := claim("aud", "other")
 	unpresented := all(bound, func(a *attempt) { a.connection = tls.ConnectionState{} })
-	unlisted := func(a *attempt) { a.method = "/example.v1.Service/Other" }
+	unlisted := func(a *attempt) { a.method = otherMethod }
 	cnf := func(value any) func(*attempt) { return all(bound, claim("cnf", value)) }
 
 	cases := map[string]struct {
@@ -486,12 +507,102 @@ func verifierCases(t testing.TB) map[string]struct {
 		"order: audience, binding": {all(unpresented, wrongAudience), ReasonWrongAudience},
 		"order: binding, method":   {all(unpresented, unlisted), ReasonBindingMismatch},
 	}
-	malformed := func(label string, change func(*attempt)) {
+	add := func(label string, want Reason, change func(*attempt)) {
 		cases[label] = struct {
 			change func(*attempt)
 			want   Reason
-		}{change, ReasonMalformed}
+		}{change, want}
 	}
+	malformed := func(label string, change func(*attempt)) { add(label, ReasonMalformed, change) }
+	object := func(values ...string) map[string]string {
+		made := map[string]string{}
+		for i := 0; i < len(values); i += 2 {
+			made["example."+values[i]] = values[i+1]
+		}
+		return made
+	}
+	name := func(matcher, value string) any {
+		return map[string]any{"example.name": map[string]any{matcher: []string{value}}}
+	}
+	nameAndKind := func(name, kind string) any {
+		return map[string]any{
+			"example.name": map[string]any{"equals": []string{name}},
+			"example.kind": map[string]any{"equals": []string{kind}},
+		}
+	}
+	otherDimension := map[string]any{"example.other": map[string]any{"equals": []string{"a"}}}
+	exact := restrictedTo(name("equals", "a"))
+	prefixed := restrictedTo(name("prefix", "a."))
+	either := restrictedTo(nameAndKind("a", "x"), nameAndKind("b", "y"))
+	elsewhere := all(claim("methods", []string{testMethod, otherMethod}), func(a *attempt) { a.method = otherMethod })
+
+	add("restricted", "", all(exact, asking(object("name", "a"))))
+	add("restricted, no object asked", "", exact)
+	add("restricted and bound", "", all(bound, exact))
+	add("restricted by prefix", "", all(prefixed, asking(object("name", "a.b"))))
+	add("value that is the prefix", "", all(prefixed, asking(object("name", "a."))))
+	add("one of equals and prefix", "", all(
+		restrictedTo(map[string]any{"example.name": map[string]any{"equals": []string{"b"}, "prefix": []string{"a."}}}),
+		asking(object("name", "b"))))
+	add("second rule passes", "", all(either, asking(object("name", "b", "kind", "y"))))
+	add("value in a dimension no rule names", "", all(exact, asking(object("name", "a", "kind", "x"))))
+	add("unrestricted, object asked", "", asking(object()))
+
+	add("value not listed", ReasonRestricted, all(exact, asking(object("name", "b"))))
+	add("value longer than an equals", ReasonRestricted, all(exact, asking(object("name", "ab"))))
+	add("value in another case", ReasonRestricted, all(exact, asking(object("name", "A"))))
+	add("value shorter than the prefix", ReasonRestricted, all(prefixed, asking(object("name", "a"))))
+	add("value holding the prefix later", ReasonRestricted, all(prefixed, asking(object("name", "ba."))))
+	add("object with no value", ReasonRestricted, all(exact, asking(object())))
+	add("empty value of an object", ReasonRestricted, all(exact, asking(object("name", ""))))
+	add("value in another dimension", ReasonRestricted, all(exact, asking(object("kind", "a"))))
+	add("one dimension of two missing", ReasonRestricted, all(either, asking(object("name", "a"))))
+	add("half of each rule", ReasonRestricted, all(either, asking(object("name", "a", "kind", "y"))))
+
+	add("method that does not enforce", ReasonRestrictionNotEnforced, all(exact, elsewhere))
+	add("dimension not enforced", ReasonRestrictionNotEnforced, restrictedTo(otherDimension))
+	add("dimension of a second rule not enforced", ReasonRestrictionNotEnforced,
+		all(restrictedTo(name("equals", "a"), otherDimension), asking(object("name", "a"))))
+
+	add("order: binding, restriction", ReasonBindingMismatch, all(unpresented, restrictedTo(otherDimension)))
+	add("order: method, restriction", ReasonMethodNotListed, all(restrictedTo(otherDimension), unlisted))
+	add("order: restriction, object", ReasonRestrictionNotEnforced, all(exact, elsewhere, asking(object("name", "b"))))
+	malformed("order: restriction claim, lifetime", all(headerMember("typ", "magntre-restricted+jwt"), claim("exp", testNow)))
+
+	malformed("restricted typ without only", headerMember("typ", "magntre-restricted+jwt"))
+	malformed("only in an unrestricted token", claim("only", []any{name("equals", "a")}))
+	malformed("null only in an unrestricted token", claim("only", nil))
+	malformed("only in another case", all(headerMember("typ", "magntre-restricted+jwt"), claim("Only", []any{name("equals", "a")})))
+	malformed("restricted typ in another case", all(exact, headerMember("typ", "magntre-restricted+JWT")))
+	for label, value := range map[string]any{
+		"null only":               nil,
+		"empty only":              []any{},
+		"only as one rule":        name("equals", "a"),
+		"null rule":               []any{nil},
+		"empty rule":              []any{map[string]any{}},
+		"rule as a string":        []any{"example.name"},
+		"second rule empty":       []any{name("equals", "a"), map[string]any{}},
+		"null matcher":            []any{map[string]any{"example.name": nil}},
+		"empty matcher":           []any{map[string]any{"example.name": map[string]any{}}},
+		"matcher as a list":       []any{map[string]any{"example.name": []string{"a"}}},
+		"unknown matcher":         []any{name("suffix", "a")},
+		"unknown matcher beside":  []any{map[string]any{"example.name": map[string]any{"equals": []string{"a"}, "max": []string{"1"}}}},
+		"matcher in another case": []any{name("Equals", "a")},
+		"null equals":             []any{map[string]any{"example.name": map[string]any{"equals": nil, "prefix": []string{"a"}}}},
+		"empty equals":            []any{map[string]any{"example.name": map[string]any{"equals": []string{}, "prefix": []string{"a"}}}},
+		"equals as a string":      []any{map[string]any{"example.name": map[string]any{"equals": "a"}}},
+		"empty value in equals":   []any{name("equals", "")},
+		"empty value in prefix":   []any{name("prefix", "")},
+		"null value in equals":    []any{map[string]any{"example.name": map[string]any{"equals": []any{"a", nil}}}},
+		"number value":            []any{map[string]any{"example.name": map[string]any{"equals": []any{1}}}},
+		"empty dimension name":    []any{map[string]any{"": map[string]any{"equals": []string{"a"}}}},
+		"dimension with a space":  []any{map[string]any{"a b": map[string]any{"equals": []string{"a"}}}},
+		"long dimension name":     []any{map[string]any{strings.Repeat("a", 129): map[string]any{"equals": []string{"a"}}}},
+	} {
+		malformed(label, all(headerMember("typ", "magntre-restricted+jwt"), claim("only", value)))
+	}
+	malformed("duplicate dimension", all(headerMember("typ", "magntre-restricted+jwt"),
+		rawClaims(t, `"only":[{"example.name":{"equals":["a"]},"example.name":{"prefix":["a"]}}]`)))
 	for _, name := range []string{"iss", "aud", "sub", "tenant", "methods", "iat", "exp", "jti"} {
 		malformed("no "+name, without(name))
 		malformed("null "+name, claim(name, nil))
@@ -511,7 +622,7 @@ func TestVerify(t *testing.T) {
 		a := newAttempt(t)
 		c.change(a)
 		claims, err := newVerifier(t, &source{current: a.keys(t)}, time.Unix(testNow, 0)).Verify(t.Context(), a.request(t))
-		if got := reasonOf(t, err); got != c.want {
+		if got := reasonOf(t, permitted(claims, err, a.object)); got != c.want {
 			t.Errorf("%s: got %q, want %q", name, got, c.want)
 		}
 		tenant := ""
@@ -532,7 +643,7 @@ func TestVerifyAcceptsWhatTheSignerMakes(t *testing.T) {
 		t.Fatal(err)
 	}
 	keys := keySet(t, time.Unix(claims.IssuedAt, 0), jwk(testKey().PublicKey()))
-	verifier, err := NewVerifier(claims.Issuer, claims.Audience, &source{current: keys}, func() time.Time {
+	verifier, err := NewVerifier(claims.Issuer, claims.Audience, nil, &source{current: keys}, func() time.Time {
 		return time.Unix(claims.IssuedAt, 0)
 	})
 	if err != nil {
@@ -548,6 +659,36 @@ func TestVerifyAcceptsWhatTheSignerMakes(t *testing.T) {
 	}
 	claims.ID = id
 	if jsonOf(t, got) != jsonOf(t, claims) {
+		t.Errorf("got %+v", got)
+	}
+}
+
+func TestVerifyReturnsTheRulesTheSignerWasGiven(t *testing.T) {
+	claims := signingClaims()
+	claims.Only = []Rule{
+		{"example.name": {Equals: []string{"b"}, Prefix: []string{"a."}}},
+		{"example.name": {Equals: []string{"c"}}, "example.kind": {Equals: []string{"x"}}},
+	}
+	token, id, err := newSigner(t, testKey()).Sign(claims)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Unix(claims.IssuedAt, 0)
+	enforced := Dimensions{"example.name": claims.Methods, "example.kind": claims.Methods}
+	keys := &source{current: keySet(t, now, jwk(testKey().PublicKey()))}
+	verifier, err := NewVerifier(claims.Issuer, claims.Audience, enforced, keys, func() time.Time { return now })
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := verifier.Verify(t.Context(), Request{
+		Authorization: []string{"Bearer " + token.Reveal()},
+		Method:        claims.Methods[0],
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	claims.ID = id
+	if !reflect.DeepEqual(got, claims) {
 		t.Errorf("got %+v", got)
 	}
 }
@@ -597,14 +738,21 @@ func TestRefusalHoldsOnlyWhatMayBeLogged(t *testing.T) {
 			IssuedAt: testNow - 91, Expires: testNow - 31,
 		},
 		"no sub": {Reason: ReasonMalformed, ID: "identifier"},
+		"method that does not enforce": {
+			Reason: ReasonRestrictionNotEnforced, Subject: "caller", ID: "identifier", Dimensions: []string{"example.name"},
+		},
+		"half of each rule": {
+			Reason: ReasonRestricted, Subject: "caller", ID: "identifier", Dimensions: []string{"example.kind", "example.name"},
+		},
 	}
 	for name, expected := range want {
 		a := newAttempt(t)
 		cases[name].change(a)
 		request := a.request(t)
-		_, err := newVerifier(t, &source{current: a.keys(t)}, time.Unix(testNow, 0)).Verify(t.Context(), request)
+		claims, err := newVerifier(t, &source{current: a.keys(t)}, time.Unix(testNow, 0)).Verify(t.Context(), request)
+		err = permitted(claims, err, a.object)
 		var refusal *Refusal
-		if !errors.As(err, &refusal) || *refusal != expected {
+		if !errors.As(err, &refusal) || !reflect.DeepEqual(*refusal, expected) {
 			t.Errorf("%s: %+v", name, refusal)
 			continue
 		}
@@ -617,15 +765,37 @@ func TestRefusalHoldsOnlyWhatMayBeLogged(t *testing.T) {
 
 func TestNewVerifierRefusesMissingParts(t *testing.T) {
 	clock := func() time.Time { return time.Unix(testNow, 0) }
+	build := func(issuer, audience string, enforced Dimensions, keys KeySource, now func() time.Time) func() (*Verifier, error) {
+		return func() (*Verifier, error) { return NewVerifier(issuer, audience, enforced, keys, now) }
+	}
 	for name, build := range map[string]func() (*Verifier, error){
-		"no issuer":   func() (*Verifier, error) { return NewVerifier("", testAudience, &source{}, clock) },
-		"no audience": func() (*Verifier, error) { return NewVerifier(testIssuer, "", &source{}, clock) },
-		"no keys":     func() (*Verifier, error) { return NewVerifier(testIssuer, testAudience, nil, clock) },
-		"no clock":    func() (*Verifier, error) { return NewVerifier(testIssuer, testAudience, &source{}, nil) },
+		"no issuer":           build("", testAudience, nil, &source{}, clock),
+		"no audience":         build(testIssuer, "", nil, &source{}, clock),
+		"no keys":             build(testIssuer, testAudience, nil, nil, clock),
+		"no clock":            build(testIssuer, testAudience, nil, &source{}, nil),
+		"malformed dimension": build(testIssuer, testAudience, Dimensions{"a b": {testMethod}}, &source{}, clock),
+		"malformed method":    build(testIssuer, testAudience, Dimensions{"example.name": {"Method"}}, &source{}, clock),
 	} {
 		if _, err := build(); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
+	}
+}
+
+func TestVerifierKeepsItsOwnCopyOfTheDeclaration(t *testing.T) {
+	a := newAttempt(t)
+	restrictedTo(map[string]any{"example.name": map[string]any{"equals": []string{"a"}}})(a)
+	declared := Dimensions{"example.name": {testMethod}}
+	now := time.Unix(testNow, 0)
+	verifier, err := NewVerifier(testIssuer, testAudience, declared, &source{current: a.keys(t)}, func() time.Time { return now })
+	if err != nil {
+		t.Fatal(err)
+	}
+	declared["example.name"][0] = otherMethod
+	delete(declared, "example.name")
+
+	if _, err := verifier.Verify(t.Context(), a.request(t)); err != nil {
+		t.Error(err)
 	}
 }
 
@@ -655,6 +825,9 @@ func FuzzVerify(f *testing.F) {
 	a := newAttempt(f)
 	f.Add(a.request(f).Authorization[0])
 	f.Add("Bearer e30.e30.")
+	restricted := newAttempt(f)
+	restrictedTo(map[string]any{"example.name": map[string]any{"prefix": []string{"a"}}})(restricted)
+	f.Add(restricted.request(f).Authorization[0])
 	f.Add("Bearer ..")
 	verifier := newVerifier(f, &source{current: a.keys(f)}, time.Unix(testNow, 0))
 	f.Fuzz(func(t *testing.T, authorization string) {

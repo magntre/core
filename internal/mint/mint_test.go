@@ -352,7 +352,7 @@ func TestAVerifierTakesTheToken(t *testing.T) {
 	set := keySet(t, testKey().Public())
 	presented := tls.ConnectionState{VerifiedChains: [][]*x509.Certificate{{{Raw: certificate}}}}
 	verify := func(audience string, connection tls.ConnectionState, value string) (token.Claims, error) {
-		verifier, err := token.NewVerifier(issuer, audience, keys{set}, clock)
+		verifier, err := token.NewVerifier(issuer, audience, nil, keys{set}, clock)
 		if err != nil {
 			t.Fatal(err)
 		}
