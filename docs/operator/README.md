@@ -66,6 +66,11 @@ With OpenSSL 3.5 or later, a private key and its public key are made so:
         -provparam ml-dsa.output_formats=seed-only -out signing.key)
     openssl pkey -in signing.key -pubout -out signing.pub
 
+Make each signing key new, use it for nothing else and destroy its private key
+when it is retired. `check` refuses a signing or published key that is the key
+of a certificate in `server.certificate` or `server.callerCAs`; it cannot see
+other uses of a key.
+
 The certificates have to keep these rules:
 
 - Every certificate in `server.certificate` and `server.callerCAs` has an

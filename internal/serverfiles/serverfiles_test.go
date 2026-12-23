@@ -228,6 +228,25 @@ func TestLoadRefuses(t *testing.T) {
 			under := certtest.Leaf(t, f.serverKey, intermediate, x509.ExtKeyUsageServerAuth)
 			f.config.Certificate = f.write(t, "server.pem", certificates(under.TLS().Certificate...), 0o644)
 		}, want: "server.certificate: chains to a CA of caller certificates"},
+		"the TLS key signs tokens": {change: func(t *testing.T, f *fixture) {
+			f.config.SigningKey = f.config.Key
+		}, want: "server.signingKey: is also the key of server.certificate[0]"},
+		"the key of the server CA signs tokens": {change: func(t *testing.T, f *fixture) {
+			f.config.SigningKey = f.write(t, "ca.key", private(t, f.serverRoot.Key), 0o600)
+		}, want: "server.signingKey: is also the key of server.certificate[1]"},
+		"the key of a caller CA signs tokens": {change: func(t *testing.T, f *fixture) {
+			f.config.SigningKey = f.write(t, "ca.key", private(t, f.callerRoot.Key), 0o600)
+		}, want: "server.signingKey: is also the key of server.callerCAs[0]"},
+		"the TLS key published": {change: func(t *testing.T, f *fixture) {
+			f.config.PublishedKeys[0] = f.write(t, "tls.pub", public(t, f.serverKey.PublicKey()), 0o644)
+		}, want: "server.publishedKeys[0]: is also the key of server.certificate[0]"},
+		"the key of a caller CA published": {change: func(t *testing.T, f *fixture) {
+			f.config.PublishedKeys[0] = f.write(t, "ca.pub", public(t, f.callerRoot.Certificate.PublicKey), 0o644)
+		}, want: "server.publishedKeys[0]: is also the key of server.callerCAs[0]"},
+		"the TLS key signs tokens and the caller CAs are missing": {change: func(t *testing.T, f *fixture) {
+			f.config.SigningKey = f.config.Key
+			f.config.CallerCAs = filepath.Join(f.directory, "absent")
+		}, want: "server.signingKey: is also the key of server.certificate[0]"},
 		"an expired certificate":      {later: 2 * time.Hour, want: "server.certificate[0]: expired at"},
 		"a certificate not yet valid": {later: -2 * time.Hour, want: "server.certificate[0]: is not valid before"},
 	} {

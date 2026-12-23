@@ -3,6 +3,7 @@ package tlsprofile
 import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	"crypto/fips140"
 	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/tls"
@@ -133,6 +134,28 @@ func TestHandshakeWithoutAESHardware(t *testing.T) {
 	output, err := command.CombinedOutput()
 	if err != nil || !strings.Contains(string(output), "--- PASS: TestHandshake") {
 		t.Fatalf("%v\n%s", err, output)
+	}
+}
+
+func TestHandshakeInFIPSMode(t *testing.T) {
+	command := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestRefusesFIPSSuites$", "-test.v")
+	command.Env = append(command.Environ(), "GODEBUG=fips140=on", "GORACE=atexit_sleep_ms=0")
+	output, err := command.CombinedOutput()
+	if err != nil || !strings.Contains(string(output), "--- PASS: TestRefusesFIPSSuites") {
+		t.Fatalf("%v\n%s", err, output)
+	}
+}
+
+func TestRefusesFIPSSuites(t *testing.T) {
+	if !fips140.Enabled() {
+		t.Skip("TestHandshakeInFIPSMode runs this in FIPS 140-3 mode")
+	}
+	p := newPKI(t)
+
+	_, err := handshake(t, serverConfig(t, p), clientConfig(p, nil))
+
+	if err == nil || !strings.Contains(err.Error(), "is not on TLS_AES_256_GCM_SHA384") {
+		t.Errorf("%v", err)
 	}
 }
 
