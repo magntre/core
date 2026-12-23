@@ -95,6 +95,12 @@ func (r *Reporter) failedMint(identity authn.Identity, err error) {
 		slog.String("error", err.Error()))
 }
 
+func (r *Reporter) listed(identity authn.Identity, targets int) {
+	r.write(slog.LevelInfo, "registry listed",
+		slog.String("caller", identity.Caller.Name()),
+		slog.Int("targets", targets))
+}
+
 func (r *Reporter) refusedCredential(from net.Addr, err error) {
 	reason := "UNKNOWN"
 	if refusal, found := errors.AsType[*authn.Refusal](err); found {

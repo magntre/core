@@ -153,6 +153,21 @@ func TestAMintRefusalLogsOnlyWhatTheConfigurationHolds(t *testing.T) {
 	}
 }
 
+func TestACallerWithoutAGrantIsListedNothing(t *testing.T) {
+	report, logs, _ := newReporter(t)
+	service := &registryService{report: report}
+	ctx := context.WithValue(t.Context(), identityKey{}, authn.Identity{Caller: &policy.Caller{}})
+
+	answer, err := service.List(ctx, &platformv1.ListRequest{})
+
+	if err != nil || len(answer.GetTargets()) != 0 {
+		t.Error(answer, err)
+	}
+	if !strings.Contains(logs.String(), `"targets":0`) {
+		t.Error(logs.String())
+	}
+}
+
 func TestStreamsAreRefused(t *testing.T) {
 	if err := (&gate{}).stream(nil, nil, nil, nil); status.Code(err) != codes.Unimplemented {
 		t.Error(err)

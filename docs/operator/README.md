@@ -121,6 +121,7 @@ library, which are plain text:
   warning when that is less than 30 days away;
 - each token it mints: caller, target, tenant, `jti`, lifetime and, for a
   certificate caller, when its certificate expires;
+- each answered `List`: the caller and the number of targets;
 - each refusal with its reason. Refused credentials and failed handshakes,
   which anyone can cause, are limited to 10 lines a second for each reason, and
   a later line of that reason says how many were left out.
