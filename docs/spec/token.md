@@ -160,10 +160,13 @@ After `EXPIRED` or `UNKNOWN_KEY` a caller MAY ask for a new token and try once
 more. After `KEY_SET_UNAVAILABLE` it MAY retry the call, waiting longer each
 time. No other reason is fixed by a new token.
 
-A verifier logs and counts each refusal with its reason. It takes claims into a
-log only after the signature verified, and the log of such a refusal then holds
-`sub` and `jti`, and `iat` and `exp` for `BAD_LIFETIME`, `EXPIRED` and
-`NOT_YET_VALID`. It MUST NOT log, trace or return a token.
+A verifier counts each refusal with its reason and logs it. So that refusals
+cannot fill its log, it MAY limit the lines, for each reason on its own and to
+no fewer than one a second, and it then says in its next line for that reason
+how many it left out. It takes claims into a log only after the signature
+verified, and the log of such a refusal then holds `sub` and `jti`, and `iat`
+and `exp` for `BAD_LIFETIME`, `EXPIRED` and `NOT_YET_VALID`. It MUST NOT log,
+trace or return a token.
 
 ## Keys
 
