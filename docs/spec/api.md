@@ -2,7 +2,8 @@
 
 How a caller calls the core. The messages are in the proto files of the package
 [`magntre.platform.v1`](../../proto/magntre/platform/v1/), and the reasons are
-in ADR 0003 and ADR 0008. The words MUST, MUST NOT, SHOULD and MAY have the meaning of RFC 2119.
+in ADR 0003, ADR 0008 and ADR 0010. The words MUST, MUST NOT, SHOULD and MAY
+have the meaning of RFC 2119.
 
 The API is gRPC, over the [TLS rules of the token specification](token.md#tls).
 
@@ -11,7 +12,7 @@ The API is gRPC, over the [TLS rules of the token specification](token.md#tls).
 | `/magntre.platform.v1.TokenService/Mint` | required | a token for one target |
 | `/magntre.platform.v1.KeyService/GetKeys` | none | the key set |
 | `/magntre.platform.v1.RegistryService/List` | required | what the caller may call |
-| `/magntre.platform.v1.RegistryService/Register` | required | what a target's scopes hold |
+| `/magntre.platform.v1.RegistryService/Register` | required | what a target's scopes hold and what its methods enforce |
 
 ## Authentication
 
@@ -74,6 +75,26 @@ The token lists exactly the methods asked for, repeats included. All of them
 are granted or the request is refused: the core never returns a token with
 fewer.
 
+A grant may hold the caller to some values with `only` ([ADR
+0010](../architecture/adr/0010-grants-can-hold-a-caller-to-some-values.md)),
+and the token then carries the restriction, in a claim `only` under a `typ` of
+its own. The [token specification](token.md) gets their form together with the
+verifier that reads them. For each method the core takes the caller's grants
+for that target and tenant whose scopes hold it. When one of them has no
+`only`, the method is unrestricted. Otherwise an object passes when it passes
+the `only` of any of them. The caller does not choose among its grants and
+cannot ask for less than they give.
+
+The methods of one request MUST all end with the same restriction, or all with
+none. The same restriction is the same set of `only`, and two `only` are the
+same when they hold the same dimensions and, for each, the same values in
+`equals` and the same in `prefix`, in whatever order and however often listed.
+Otherwise the request is `INVALID_ARGUMENT`, with a status message that says to
+ask for them apart. One method at a time can always be asked for. A restriction
+that names, in any of its `only`, a dimension that the target has not said the
+method enforces ([Register](#register)) is `PERMISSION_DENIED`, so the core
+never mints it.
+
 | Field of the response | Value |
 |---|---|
 | `token` | the token |
@@ -100,6 +121,14 @@ its `methods`, which are full gRPC method paths, for each of its `tenants`.
 Grants add up, but a method is granted for a tenant only where one grant lists
 both.
 
+A grant that is restricted also has `only`: for each `dimension`, the values in
+`equals` and `prefix`. An object passes when it has a value in every dimension
+listed and each of its values there matches one of them. Values are compared
+byte for byte, and none is empty. The restriction of a method for a tenant
+comes from every grant that lists both, as [`Mint`](#mint) says: one without
+`only` makes it unrestricted. A caller uses this to ask apart for methods that
+are restricted differently.
+
 The methods are those that the grant's scopes hold, as the target registered
 them. A grant is listed with no method when its scopes hold none, and while the
 core holds no registration of the target.
@@ -124,17 +153,24 @@ often 4 MiB.
 
 The configuration names the scopes that each target may have, the callers that
 are granted them, and the one caller that may register the target. A target says
-with `Register` which methods each of its scopes holds (ADR 0008).
+with `Register` which methods each of its scopes holds (ADR 0008) and which
+methods enforce which dimensions of a restriction (ADR 0010).
 
 | Field of the request | Value |
 |---|---|
 | `target` | the name of the target |
 | `scopes` | each a `name` and its `methods`, which are full gRPC method paths |
+| `dimensions` | each a `name` and the `methods` that enforce it |
 
-A scope name is 1 to 128 ASCII characters from 0x21 to 0x7E, and a method path
-is as the token specification says. The whole request is at most 16 KiB, as
-every request is ([Limits](#limits)), which holds some 250 method paths of 60
-characters. A target with more than fit cannot register them.
+A scope name and the name of a dimension are each 1 to 128 ASCII characters from
+0x21 to 0x7E, and a method path is as the token specification says. The
+configuration does not list dimensions, so none is ignored. A target says that a
+method enforces a dimension only when its verifier does, because a restricted
+token for that method is minted on its word.
+
+The whole request is at most 16 KiB, as every request is ([Limits](#limits)),
+which holds some 250 method paths of 60 characters, counting a path each time it
+is listed. A target with more than fit cannot register them.
 
 The operator can mark scopes of a target: as for certificate callers only, or as
 not to be held together with other scopes of it. A method of a marked scope is
@@ -144,16 +180,19 @@ marked scope: a method moved out of it is no longer covered.
 Only the caller that the configuration names for the target is accepted. Anyone
 else is `PERMISSION_DENIED`, for a target that does not exist too.
 
-A registration replaces, at once, all that the target registered before. A scope
-that the configuration lists and the request leaves out holds nothing. A scope
-name that the configuration does not list for the target is ignored and named in
+A registration replaces, at once, all that the target registered before. A
+scope that the configuration lists and the request leaves out holds nothing,
+and a dimension that it leaves out is enforced by no method. A method that a
+dimension names and no scope holds has no effect. A scope name that the
+configuration does not list for the target is ignored and named in
 `ignored_scopes` of the response.
 
-A request is `INVALID_ARGUMENT` when it names a scope twice, holds a malformed
-name or method path, or puts a method of a marked scope into another scope too.
+A request is `INVALID_ARGUMENT` when it names a scope or a dimension twice,
+holds a malformed name or method path, or puts a method of a marked scope into
+another scope too.
 Scopes that are ignored are checked like the others. The status message says
-what is wrong and names the scope, or gives its place in the request when the
-name is malformed, and what the target registered before stays.
+what is wrong and names the scope or the dimension, or gives its place in the
+request when the name is malformed, and what the target registered before stays.
 
 After `UNAVAILABLE`, `DEADLINE_EXCEEDED` or `INTERNAL` a target retries as
 [Refusals](#refusals) says. Any other refusal is repeated until the request or
@@ -166,8 +205,8 @@ target whose scope names or marks changed, or for which the caller that may
 register it changed or lost a credential. A target MUST register when it starts, and then again about every 30
 seconds, moved by a random amount of up to 5 seconds, so that a core that has
 lost or dropped a registration learns it again. All instances of a target MUST
-register the same scopes and methods. While they differ, as during a rolling
-upgrade, the last registration holds.
+register the same scopes, methods and dimensions. While they differ, as during
+a rolling upgrade, the last registration holds.
 
 ## Refusals
 
@@ -175,7 +214,7 @@ upgrade, the last registration holds.
 |---|---|
 | `UNAUTHENTICATED` | the credential is refused |
 | `PERMISSION_DENIED` | something asked for is not granted |
-| `INVALID_ARGUMENT` | the request is malformed, or its token would be too large |
+| `INVALID_ARGUMENT` | the request is malformed, its token would be too large, or its methods are restricted differently |
 | `RESOURCE_EXHAUSTED` | the request is larger than the core accepts |
 | `INTERNAL` | the core failed, and logs why |
 | `UNAVAILABLE` | the core cannot be reached or is stopping, or it holds no registration of the target of a `Mint` |
