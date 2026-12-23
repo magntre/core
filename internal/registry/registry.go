@@ -3,16 +3,18 @@ package registry
 import (
 	"maps"
 	"slices"
+	"sync"
 	"sync/atomic"
 
 	"github.com/magntre/core/internal/syntax"
 )
 
 type Target struct {
-	Name      string
-	Registrar string
-	Scopes    []string
-	Marked    []string
+	Name                 string
+	Registrar            string
+	RegistrarCredentials []string
+	Scopes               []string
+	Marked               []string
 }
 
 type Scope struct {
@@ -43,26 +45,62 @@ const (
 type methodSets map[string]map[string]bool
 
 type slot struct {
-	registrar string
-	listed    map[string]bool
-	marked    map[string]bool
-	current   atomic.Pointer[methodSets]
+	registrar   string
+	credentials map[string]bool
+	listed      map[string]bool
+	marked      map[string]bool
+	current     atomic.Pointer[methodSets]
 }
 
+type table map[string]*slot
+
 type Registry struct {
-	targets map[string]*slot
+	writing sync.Mutex
+	targets atomic.Pointer[table]
 }
 
 func New(targets []Target) *Registry {
-	registry := &Registry{targets: map[string]*slot{}}
+	registry := &Registry{}
+	registry.targets.Store(&table{})
+	registry.Declare(targets)
+	return registry
+}
+
+func (r *Registry) Declare(targets []Target) (dropped []string) {
+	r.writing.Lock()
+	defer r.writing.Unlock()
+	next := table{}
 	for _, target := range targets {
-		registry.targets[target.Name] = &slot{
-			registrar: target.Registrar,
-			listed:    set(target.Scopes),
-			marked:    set(target.Marked),
+		next[target.Name] = &slot{
+			registrar:   target.Registrar,
+			credentials: set(target.RegistrarCredentials),
+			listed:      set(target.Scopes),
+			marked:      set(target.Marked),
 		}
 	}
-	return registry
+	for name, before := range *r.targets.Load() {
+		registered := before.current.Load()
+		if registered == nil {
+			continue
+		}
+		if after, found := next[name]; found && before.standsIn(after) {
+			after.current.Store(registered)
+		} else {
+			dropped = append(dropped, name)
+		}
+	}
+	r.targets.Store(&next)
+	slices.Sort(dropped)
+	return dropped
+}
+
+func (s *slot) standsIn(next *slot) bool {
+	for credential := range s.credentials {
+		if !next.credentials[credential] {
+			return false
+		}
+	}
+	return s.registrar == next.registrar && maps.Equal(s.listed, next.listed) && maps.Equal(s.marked, next.marked)
 }
 
 func set(values []string) map[string]bool {
@@ -74,7 +112,9 @@ func set(values []string) map[string]bool {
 }
 
 func (r *Registry) Register(caller, target string, scopes []Scope) (Registration, error) {
-	slot, found := r.targets[target]
+	r.writing.Lock()
+	defer r.writing.Unlock()
+	slot, found := (*r.targets.Load())[target]
 	if !found || slot.registrar != caller {
 		return Registration{}, &Refusal{Reason: ReasonNotRegistrar}
 	}
@@ -155,7 +195,7 @@ func without(methods, others map[string]bool) []string {
 }
 
 func (r *Registry) Check(target string, scopes, methods []string) (Answer, int) {
-	slot, found := r.targets[target]
+	slot, found := (*r.targets.Load())[target]
 	if !found || len(scopes) == 0 || len(methods) == 0 {
 		return NotHeld, 0
 	}
@@ -172,7 +212,7 @@ func (r *Registry) Check(target string, scopes, methods []string) (Answer, int) 
 }
 
 func (r *Registry) Methods(target string, scopes []string) []string {
-	slot, found := r.targets[target]
+	slot, found := (*r.targets.Load())[target]
 	if !found {
 		return nil
 	}

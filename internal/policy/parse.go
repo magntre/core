@@ -101,7 +101,7 @@ func Parse(data []byte) (*Policy, error) {
 		if policy.callers[target.RegisteredBy] == nil {
 			check.refuse(fmt.Sprintf("targets[%d].registeredBy", i), "no caller has this name")
 		}
-		policy.targets = append(policy.targets, declaration(target))
+		policy.targets = append(policy.targets, declaration(target, file.Callers))
 	}
 	if err := errors.Join(check.problems...); err != nil {
 		return nil, err
@@ -109,12 +109,22 @@ func Parse(data []byte) (*Policy, error) {
 	return policy, nil
 }
 
-func declaration(target targetEntry) registry.Target {
+func declaration(target targetEntry, callers []callerEntry) registry.Target {
 	marked := slices.Clone(target.CertificateOnly)
 	for _, separate := range target.Separate {
 		marked = append(append(marked, separate.Scopes...), separate.From...)
 	}
-	return registry.Target{Name: target.Name, Registrar: target.RegisteredBy, Scopes: target.Scopes, Marked: marked}
+	var credentials []string
+	if i := slices.IndexFunc(callers, func(entry callerEntry) bool { return entry.Name == target.RegisteredBy }); i >= 0 {
+		credentials = slices.Concat(callers[i].Certificates, callers[i].Secrets)
+	}
+	return registry.Target{
+		Name:                 target.Name,
+		Registrar:            target.RegisteredBy,
+		RegistrarCredentials: credentials,
+		Scopes:               target.Scopes,
+		Marked:               marked,
+	}
 }
 
 func decodingProblem(data []byte, err error) error {

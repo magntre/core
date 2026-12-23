@@ -148,13 +148,16 @@ func TestDeclarationsSayWhatTargetsMayRegister(t *testing.T) {
 	file := configuration()
 	target(file, 0)["certificateOnly"] = list{remove}
 	target(file, 0)["separate"] = separate(list{remove}, list{write})
+	target(file, 1)["registeredBy"] = "reader"
 	policy, err := Parse(encode(t, file))
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := []registry.Target{
-		{Name: "records", Registrar: "writer", Scopes: []string{read, write, remove}, Marked: []string{remove, remove, write}},
-		{Name: "archive", Registrar: "idle", Scopes: []string{read, remove}},
+		{Name: "records", Registrar: "writer", RegistrarCredentials: []string{secret},
+			Scopes: []string{read, write, remove}, Marked: []string{remove, remove, write}},
+		{Name: "archive", Registrar: "reader", RegistrarCredentials: []string{certificate, nextOne},
+			Scopes: []string{read, remove}},
 	}
 
 	got := policy.Declarations()
@@ -162,7 +165,7 @@ func TestDeclarationsSayWhatTargetsMayRegister(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("%+v", got)
 	}
-	got[0].Scopes[0], got[0].Marked[0], got[1] = "changed", "changed", registry.Target{}
+	got[0].Scopes[0], got[0].Marked[0], got[0].RegistrarCredentials[0], got[1] = "changed", "changed", "changed", registry.Target{}
 	if again := policy.Declarations(); !reflect.DeepEqual(again, want) {
 		t.Errorf("a change to the returned value changed the policy: %+v", again)
 	}
