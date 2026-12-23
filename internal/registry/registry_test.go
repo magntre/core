@@ -1,0 +1,234 @@
+package registry_test
+
+import (
+	"errors"
+	"reflect"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/magntre/core/internal/registry"
+)
+
+const (
+	get    = "/example.v1.RecordService/Get"
+	list   = "/example.v1.RecordService/List"
+	put    = "/example.v1.RecordService/Put"
+	remove = "/example.v1.RecordService/Delete"
+)
+
+func records() *registry.Registry {
+	return registry.New([]registry.Target{
+		{Name: "records", Registrar: "records-service", Scopes: []string{"read", "write", "delete", "purge"}, Marked: []string{"delete", "purge"}},
+		{Name: "archive", Registrar: "archive-service", Scopes: []string{"read"}},
+	})
+}
+
+func scope(name string, methods ...string) registry.Scope {
+	return registry.Scope{Name: name, Methods: methods}
+}
+
+func register(t *testing.T, held *registry.Registry, scopes ...registry.Scope) registry.Registration {
+	t.Helper()
+	registration, err := held.Register("records-service", "records", scopes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return registration
+}
+
+func check(t *testing.T, held *registry.Registry, scopes, methods []string, want registry.Answer, position int) {
+	t.Helper()
+	if answer, at := held.Check("records", scopes, methods); answer != want || at != position {
+		t.Errorf("Check(%v, %v) = %v, %d, want %v, %d", scopes, methods, answer, at, want, position)
+	}
+}
+
+func TestOnlyTheNamedCallerRegistersATarget(t *testing.T) {
+	held := records()
+	for _, asked := range []struct{ caller, target string }{
+		{"archive-service", "records"},
+		{"records-service", "archive"},
+		{"records-service", "vault"},
+		{"", "records"},
+	} {
+		_, err := held.Register(asked.caller, asked.target, []registry.Scope{scope("read", get)})
+		refusal, refused := errors.AsType[*registry.Refusal](err)
+		if !refused || refusal.Reason != registry.ReasonNotRegistrar {
+			t.Errorf("Register(%q, %q) = %v, want %s", asked.caller, asked.target, err, registry.ReasonNotRegistrar)
+		}
+	}
+	check(t, held, []string{"read"}, []string{get}, registry.Unregistered, 0)
+}
+
+func TestARefusedRegistrationChangesNothing(t *testing.T) {
+	for name, refused := range map[string]struct {
+		scopes []registry.Scope
+		want   registry.Refusal
+	}{
+		"a malformed scope name": {
+			[]registry.Scope{scope("read", put), scope("two words")},
+			registry.Refusal{Reason: registry.ReasonMalformedScopeName, Position: 1},
+		},
+		"a scope named twice": {
+			[]registry.Scope{scope("read", put), scope("read", get)},
+			registry.Refusal{Reason: registry.ReasonScopeNamedTwice, Scope: "read"},
+		},
+		"an ignored scope named twice": {
+			[]registry.Scope{scope("other"), scope("other")},
+			registry.Refusal{Reason: registry.ReasonScopeNamedTwice, Scope: "other"},
+		},
+		"a malformed method path": {
+			[]registry.Scope{scope("read", put, "Get")},
+			registry.Refusal{Reason: registry.ReasonMalformedMethod, Scope: "read", Position: 1},
+		},
+		"a malformed method path in an ignored scope": {
+			[]registry.Scope{scope("other", "Get")},
+			registry.Refusal{Reason: registry.ReasonMalformedMethod, Scope: "other"},
+		},
+		"a marked method also in a later scope": {
+			[]registry.Scope{scope("delete", remove), scope("read", put, remove)},
+			registry.Refusal{Reason: registry.ReasonMarkedMethodShared, Scope: "delete", Method: remove, Other: "read"},
+		},
+		"a marked method also in an earlier scope": {
+			[]registry.Scope{scope("read", remove), scope("write", remove), scope("delete", remove)},
+			registry.Refusal{Reason: registry.ReasonMarkedMethodShared, Scope: "delete", Method: remove, Other: "read"},
+		},
+		"a marked method also in an ignored scope": {
+			[]registry.Scope{scope("delete", remove), scope("other", remove)},
+			registry.Refusal{Reason: registry.ReasonMarkedMethodShared, Scope: "delete", Method: remove, Other: "other"},
+		},
+		"a method in two marked scopes": {
+			[]registry.Scope{scope("delete", remove), scope("purge", remove)},
+			registry.Refusal{Reason: registry.ReasonMarkedMethodShared, Scope: "delete", Method: remove, Other: "purge"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			held := records()
+			register(t, held, scope("read", get))
+			_, err := held.Register("records-service", "records", refused.scopes)
+			refusal, found := errors.AsType[*registry.Refusal](err)
+			if !found || *refusal != refused.want {
+				t.Fatalf("Register = %v, want %v", err, &refused.want)
+			}
+			if message := err.Error(); !strings.Contains(message, refused.want.Scope) || strings.Contains(message, "two words") {
+				t.Errorf("%q does not name the scope, or repeats a malformed name", message)
+			}
+			if methods := held.Methods("records", []string{"read", "write", "delete", "purge"}); !slices.Equal(methods, []string{get}) {
+				t.Errorf("the target holds %v, want %v", methods, []string{get})
+			}
+		})
+	}
+}
+
+func TestUnmarkedScopesShareMethods(t *testing.T) {
+	held := records()
+	register(t, held, scope("read", get, get), scope("write", get, put))
+	check(t, held, []string{"read"}, []string{get}, registry.Held, 0)
+	check(t, held, []string{"write"}, []string{get}, registry.Held, 0)
+}
+
+func TestAMarkedScopeMayNameItsMethodTwice(t *testing.T) {
+	held := records()
+	register(t, held, scope("delete", remove, remove))
+	check(t, held, []string{"delete"}, []string{remove}, registry.Held, 0)
+}
+
+func TestAScopeThatIsNotListedIsIgnoredAndNamed(t *testing.T) {
+	held := records()
+	registration := register(t, held, scope("later", put), scope("read", get), scope("after"))
+	if want := []string{"later", "after"}; !slices.Equal(registration.Ignored, want) {
+		t.Errorf("ignored %v, want %v", registration.Ignored, want)
+	}
+	check(t, held, []string{"later"}, []string{put}, registry.NotHeld, 0)
+}
+
+func TestARegistrationReplacesTheOneBefore(t *testing.T) {
+	held := records()
+	first := register(t, held, scope("write", put), scope("read", list, get))
+	want := registry.Registration{First: true, Changes: []registry.Change{
+		{Scope: "read", Added: []string{get, list}},
+		{Scope: "write", Added: []string{put}},
+	}}
+	if !reflect.DeepEqual(first, want) {
+		t.Errorf("first registration = %+v, want %+v", first, want)
+	}
+	second := register(t, held, scope("read", get, put))
+	want = registry.Registration{Changes: []registry.Change{
+		{Scope: "read", Added: []string{put}, Removed: []string{list}},
+		{Scope: "write", Removed: []string{put}},
+	}}
+	if !reflect.DeepEqual(second, want) {
+		t.Errorf("second registration = %+v, want %+v", second, want)
+	}
+	check(t, held, []string{"write"}, []string{put}, registry.NotHeld, 0)
+	if same := register(t, held, scope("read", put, get)); !reflect.DeepEqual(same, registry.Registration{}) {
+		t.Errorf("the same registration again = %+v, want nothing", same)
+	}
+}
+
+func TestAMethodIsHeldWhenAGrantedScopeHasIt(t *testing.T) {
+	held := records()
+	register(t, held, scope("read", get, list), scope("write", put), scope("delete", remove))
+	check(t, held, []string{"read", "write"}, []string{put, get}, registry.Held, 0)
+	check(t, held, []string{"read", "write"}, []string{get, remove, put}, registry.NotHeld, 1)
+	check(t, held, []string{"purge"}, []string{get}, registry.NotHeld, 0)
+	check(t, held, []string{"read"}, nil, registry.NotHeld, 0)
+	check(t, held, nil, []string{get}, registry.NotHeld, 0)
+	if answer, _ := held.Check("archive", []string{"read"}, []string{get}); answer != registry.Unregistered {
+		t.Errorf("another target answers %v, want %v", answer, registry.Unregistered)
+	}
+}
+
+func TestOnlyAGrantedCallerLearnsThatATargetHasNotRegistered(t *testing.T) {
+	held := records()
+	check(t, held, []string{"read"}, []string{get}, registry.Unregistered, 0)
+	check(t, held, nil, []string{get}, registry.NotHeld, 0)
+	if answer, _ := held.Check("vault", []string{"read"}, []string{get}); answer != registry.NotHeld {
+		t.Errorf("an unknown target answers %v, want %v", answer, registry.NotHeld)
+	}
+	register(t, held)
+	check(t, held, []string{"read"}, []string{get}, registry.NotHeld, 0)
+}
+
+func TestMethodsAreThoseOfTheGrantedScopes(t *testing.T) {
+	held := records()
+	if methods := held.Methods("records", []string{"read"}); methods != nil {
+		t.Errorf("before registration %v, want none", methods)
+	}
+	register(t, held, scope("read", list, get), scope("write", put, get), scope("delete", remove))
+	if methods, want := held.Methods("records", []string{"write", "read"}), []string{get, list, put}; !slices.Equal(methods, want) {
+		t.Errorf("Methods = %v, want %v", methods, want)
+	}
+	if methods := held.Methods("vault", []string{"read"}); methods != nil {
+		t.Errorf("an unknown target has %v, want none", methods)
+	}
+}
+
+func TestARegistrationIsSeenWhole(t *testing.T) {
+	held := records()
+	both := []string{"read", "write"}
+	register(t, held, scope("read", get))
+	var running sync.WaitGroup
+	for _, registered := range []registry.Scope{scope("read", get), scope("write", put)} {
+		running.Go(func() {
+			for range 200 {
+				if _, err := held.Register("records-service", "records", []registry.Scope{registered}); err != nil {
+					t.Error(err)
+				}
+			}
+		})
+	}
+	running.Go(func() {
+		for range 200 {
+			if answer, _ := held.Check("records", both, []string{get, put}); answer != registry.NotHeld {
+				t.Errorf("Check saw two registrations at once: %v", answer)
+			}
+			if methods := held.Methods("records", both); len(methods) != 1 {
+				t.Errorf("Methods saw %v, want one registration", methods)
+			}
+		}
+	})
+	running.Wait()
+}
