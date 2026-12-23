@@ -53,13 +53,29 @@ func CheckCallerChain(chain []*x509.Certificate) (position int, err error) {
 	return 0, nil
 }
 
+func CheckServerChain(chain []*x509.Certificate) error {
+	if err := CheckChain(chain); err != nil {
+		return err
+	}
+	if chain[0].IsCA {
+		return errors.New("this is a CA certificate, not the certificate of a server")
+	}
+	if !usedOnlyFor(chain[0], x509.ExtKeyUsageServerAuth) {
+		return errors.New("the certificate's extended key usage must be server authentication and no other")
+	}
+	return nil
+}
+
 func CheckCaller(leaf *x509.Certificate) error {
 	if leaf.IsCA {
 		return errors.New("this is a CA certificate, not the certificate of a caller")
 	}
-	clientOnly := []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}
-	if !slices.Equal(leaf.ExtKeyUsage, clientOnly) || len(leaf.UnknownExtKeyUsage) > 0 {
+	if !usedOnlyFor(leaf, x509.ExtKeyUsageClientAuth) {
 		return errors.New("the certificate's extended key usage must be client authentication and no other")
 	}
 	return nil
+}
+
+func usedOnlyFor(leaf *x509.Certificate, usage x509.ExtKeyUsage) bool {
+	return slices.Equal(leaf.ExtKeyUsage, []x509.ExtKeyUsage{usage}) && len(leaf.UnknownExtKeyUsage) == 0
 }
