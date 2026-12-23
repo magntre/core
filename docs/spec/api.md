@@ -35,6 +35,11 @@ one with a certificate and any `authorization` entry, one with a certificate
 that breaks the [TLS rules](token.md#tls), is outside its dates or is not
 listed, and one with a secret that is not sent as above or is not listed.
 
+The core can read its configuration again while it runs (ADR 0009). It judges a
+request by what it holds when it authenticates it, so a credential that is
+removed is refused on an open connection too. A token that was minted before
+passes until it expires.
+
 Until the core moves to a Go release that completes every handshake (ADR 0004),
 some TLS libraries send it no certificate. A certificate caller built on one is
 refused as a caller that presents no credential. Until then it can authenticate
@@ -59,9 +64,9 @@ this table is `INVALID_ARGUMENT`. A well formed target, tenant or method that
 is not granted, one that does not exist included, is `PERMISSION_DENIED`.
 
 A method is granted when a scope that the caller is granted, for that target and
-tenant, holds it, as the target [registered](#register) it. While the target has
-not registered since the core started, a caller that has a grant for that target
-and tenant gets `UNAVAILABLE` for any well formed methods, in place of
+tenant, holds it, as the target [registered](#register) it. While the core holds
+no registration of the target, a caller that has a grant for that target and
+tenant gets `UNAVAILABLE` for any well formed methods, in place of
 `PERMISSION_DENIED`, with a status message that says so, and retries as after
 any `UNAVAILABLE` ([Refusals](#refusals)).
 
@@ -97,16 +102,18 @@ both.
 
 The methods are those that the grant's scopes hold, as the target registered
 them. A grant is listed with no method when its scopes hold none, and while the
-target has not registered since the core started.
+core holds no registration of the target.
 
 Grants may overlap and repeat. The order of targets, grants, tenants and
 methods means nothing. A caller without a grant gets an answer with no target.
 
-The answer changes when the core restarts and when a target registers, and the
-core does not say that it did. A caller that keeps the answer SHOULD ask again
-after `PERMISSION_DENIED` from `Mint`, when it cannot connect to a target and
-while a grant that it needs lists no method, waiting between asks as after
-`UNAVAILABLE` ([Refusals](#refusals)).
+The answer changes when the core restarts, when it reads its configuration
+again and when a target registers, and the core does not say that it did. A
+caller that keeps the answer SHOULD ask again every 5 minutes, earlier by a
+random amount of up to 30 seconds. It SHOULD also ask after `PERMISSION_DENIED`
+from `Mint`, when it cannot connect to a target and while a grant that it needs
+lists no method, waiting between asks as after `UNAVAILABLE`
+([Refusals](#refusals)).
 
 One `Mint` takes at most 16 methods, so a caller that is granted more asks for
 those it needs. The answer grows with the caller's grants: a caller with very
@@ -153,11 +160,14 @@ After `UNAVAILABLE`, `DEADLINE_EXCEEDED` or `INTERNAL` a target retries as
 the configuration changes.
 
 The core keeps registrations in memory only. A registration does not expire: it
-holds until the target registers again or the core restarts. A target MUST
-register when it starts, and then again about every 30 seconds, moved by a
-random amount of up to 5 seconds, so that a restarted core learns it. All
-instances of a target MUST register the same scopes and methods. While they
-differ, as during a rolling upgrade, the last registration holds.
+holds until the target registers again, the core restarts or the core drops it.
+When the core reads its configuration again, it drops the registration of a
+target whose scope names or marks changed, or for which the caller that may
+register it changed or lost a credential. A target MUST register when it starts, and then again about every 30
+seconds, moved by a random amount of up to 5 seconds, so that a core that has
+lost or dropped a registration learns it again. All instances of a target MUST
+register the same scopes and methods. While they differ, as during a rolling
+upgrade, the last registration holds.
 
 ## Refusals
 
@@ -168,13 +178,12 @@ differ, as during a rolling upgrade, the last registration holds.
 | `INVALID_ARGUMENT` | the request is malformed, or its token would be too large |
 | `RESOURCE_EXHAUSTED` | the request is larger than the core accepts |
 | `INTERNAL` | the core failed, and logs why |
-| `UNAVAILABLE` | the core cannot be reached or is stopping, or the target of a `Mint` has not registered |
+| `UNAVAILABLE` | the core cannot be reached or is stopping, or it holds no registration of the target of a `Mint` |
 
 The core does not say which part of a request was not granted. After
 `PERMISSION_DENIED` from `Mint` a caller MAY call `List` to see what it is
-granted. Asking `Mint` for the same again helps only after the configuration has
-changed, which takes a restart of the core, or after the target has registered
-something else.
+granted. Asking `Mint` for the same again helps only after the core has read a
+changed configuration, or after the target has registered something else.
 
 After `UNAVAILABLE`, `DEADLINE_EXCEEDED` or `INTERNAL` a caller MAY retry after
 at least 1 and at most 30 seconds, waiting longer after each failure, by a

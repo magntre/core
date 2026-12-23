@@ -32,3 +32,4 @@ Status: proposed | accepted (date) | accepted (date), partly superseded by NNNN 
 - [0006](0006-the-core-does-not-run-in-fips-140-3-mode.md): The core does not run in Go's FIPS 140-3 mode
 - [0007](0007-the-core-is-shipped-as-source.md): The core is shipped as source, and whoever runs it builds its image
 - [0008](0008-targets-register-what-their-scopes-hold.md): Targets register what their scopes hold
+- [0009](0009-the-configuration-is-read-again-on-a-signal.md): The configuration is read again on a signal
