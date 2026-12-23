@@ -21,6 +21,7 @@ type Directory interface {
 type Identity struct {
 	Caller                *policy.Caller
 	CertificateThumbprint string
+	CertificateNotAfter   time.Time
 }
 
 type Authenticator struct {
@@ -77,7 +78,7 @@ func (a *Authenticator) byCertificate(chains [][]*x509.Certificate) (Identity, e
 	if !found {
 		return Identity{}, &Refusal{Reason: ReasonUnknownCertificate, Thumbprint: thumbprint}
 	}
-	return Identity{Caller: caller, CertificateThumbprint: thumbprint}, nil
+	return Identity{Caller: caller, CertificateThumbprint: thumbprint, CertificateNotAfter: leaf.NotAfter}, nil
 }
 
 func (a *Authenticator) acceptableLeaf(chains [][]*x509.Certificate) (*x509.Certificate, error) {

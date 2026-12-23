@@ -5,8 +5,8 @@ what (ADR 0003). [example.json](example.json) is a complete file. Its
 thumbprint and digest are placeholders that match no credential, and the files
 it names are yours to make.
 
-The core does not serve requests yet: the commands below check the file and make
-the values that go into it.
+`serve` answers the core API from it, and the other commands below check the
+file and make the values that go into it.
 
 ## The file
 
@@ -41,9 +41,8 @@ does not catch two callers whose credentials were given to one process.
 
 ## The server
 
-The optional member `server` says where the core listens and names the files it
-serves with. The core does not serve requests yet, but `check` reads them
-already.
+The member `server` says where the core listens and names the files it serves
+with. `serve` needs it, and `check` reads the files too when it is there.
 
 | Member | Meaning |
 |---|---|
@@ -100,8 +99,43 @@ A key that is no longer safe is instead replaced at once: name the new key in
 `server.signingKey`, publish the old one nowhere and restart. Tokens signed with
 it stop passing within 10 minutes.
 
+## Running the server
+
+    magntre-core serve <file>
+
+`serve` answers [the core API](../spec/api.md) until it gets SIGINT or SIGTERM,
+and then gives the calls in progress 10 seconds. A change to the configuration
+or to a file takes a restart. Keep the clock synchronised: tokens and
+certificates are dated.
+
+Whoever can reach the port can use up its 256 connections, so it must not be
+reachable from untrusted hosts. To see that the core is up, open a TCP
+connection to the port: there is no health service, and a connection closed
+without a byte is not logged.
+
+It logs to standard error, one JSON object a line, apart from errors of the gRPC
+library, which are plain text:
+
+- at the start, the address and the ids of the published keys;
+- at the start and every day, when each certificate of `server` expires, as a
+  warning when that is less than 30 days away;
+- each token it mints: caller, target, tenant, `jti`, lifetime and, for a
+  certificate caller, when its certificate expires;
+- each refusal with its reason. Refused credentials and failed handshakes,
+  which anyone can cause, are limited to 10 lines a second for each reason, and
+  a later line of that reason says how many were left out.
+
+No line holds a secret or a token.
+
+`serve` does not start, and `check` fails, when `GRPC_BINARY_LOG_FILTER` is set,
+when `GODEBUG` has `http2debug`, both of which would write what connections
+carry, or in Go's FIPS 140-3 mode
+([ADR 0006](../architecture/adr/0006-the-core-does-not-run-in-fips-140-3-mode.md)).
+`check` sees only its own environment.
+
 ## Commands
 
+    magntre-core serve <file>
     magntre-core check <file>
     magntre-core thumbprint < certificate.pem
     magntre-core secret-digest < secret
@@ -117,12 +151,6 @@ ids of the published keys and when each certificate of `server` expires. It
 refuses a server certificate outside its dates, but only prints the date of a CA
 of callers. It does not see the callers' certificates, so it cannot tell that one
 of them has expired. Run it as the user that runs the core.
-
-`check` also fails when `GRPC_BINARY_LOG_FILTER` is set, when `GODEBUG` has
-`http2debug`, both of which would make a running core write what connections
-carry, or in Go's FIPS 140-3 mode
-([ADR 0006](../architecture/adr/0006-the-core-does-not-run-in-fips-140-3-mode.md)).
-It sees only its own environment.
 
 `thumbprint` takes one caller certificate in PEM, not a chain and not a CA
 certificate. It must have an ML-DSA-87 key and an ML-DSA-87 signature, and its
@@ -145,6 +173,12 @@ To replace a certificate or a secret, add the new thumbprint or digest beside
 the old one and restart, move the caller over, then remove the old one and
 restart. To withdraw one, remove it and restart. Tokens already got with it work
 until they expire.
+
+Some TLS libraries send no certificate to the Go release the core is built
+with ([the core API](../spec/api.md#authentication)). A caller built on one can
+be given a secret in place of its certificates until that changes. Its tokens
+are then not bound to a certificate, and it cannot hold a method in
+`certificateOnly`.
 
 A caller has one kind of credential. To move one from a secret to a certificate
 without a gap, add a second caller with a new name and the same grants, move

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto"
 	"crypto/mldsa"
 	"crypto/rand"
@@ -28,7 +29,7 @@ func quiet() process {
 
 func execute(stdin string, args ...string) (code int, stdout, stderr string) {
 	var out, errs strings.Builder
-	code = run(args, strings.NewReader(stdin), &out, &errs, quiet())
+	code = run(context.Background(), args, strings.NewReader(stdin), &out, &errs, quiet())
 	return code, out.String(), errs.String()
 }
 
@@ -80,7 +81,7 @@ func TestCommandsReportAFailedRead(t *testing.T) {
 	for _, command := range []string{"thumbprint", "secret-digest"} {
 		var out, errs strings.Builder
 
-		code := run([]string{command}, iotest.ErrReader(os.ErrClosed), &out, &errs, quiet())
+		code := run(context.Background(), []string{command}, iotest.ErrReader(os.ErrClosed), &out, &errs, quiet())
 
 		if code != 1 || out.String() != "" || !strings.Contains(errs.String(), os.ErrClosed.Error()) {
 			t.Errorf("%s: %d, %q, %q", command, code, out.String(), errs.String())
@@ -157,7 +158,15 @@ func TestDescribeSaysWhatHasExpired(t *testing.T) {
 	}
 }
 
-func TestCheckReadsTheServerFiles(t *testing.T) {
+type written struct {
+	directory  string
+	signingKey crypto.Signer
+	server     certtest.Issued
+	callers    certtest.Issued
+}
+
+func serverConfiguration(t *testing.T) (string, written) {
+	t.Helper()
 	directory := t.TempDir()
 	write := func(name, kind string, der []byte) string {
 		path := filepath.Join(directory, name)
@@ -193,6 +202,12 @@ func TestCheckReadsTheServerFiles(t *testing.T) {
 	if err := os.WriteFile(path, configuration, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	return path, written{directory, signingKey, server, callers}
+}
+
+func TestCheckReadsTheServerFiles(t *testing.T) {
+	path, files := serverConfiguration(t)
+	directory, signingKey, server, callers := files.directory, files.signingKey, files.server, files.callers
 
 	code, stdout, stderr := execute("", "check", path)
 

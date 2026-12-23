@@ -4,16 +4,12 @@ import (
 	"crypto/fips140"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"testing"
 )
 
-func TestCheckRefusesTheProcess(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "policy.json")
-	if err := os.WriteFile(path, []byte(`{"issuer":"core.example","targets":[],"callers":[]}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
+func TestTheProcessIsRefusedByCheckAndServe(t *testing.T) {
+	path := configuration(t, `{"issuer":"core.example","targets":[],"callers":[]}`)
 	with := func(name, value string) process {
 		running := quiet()
 		running.getenv = func(asked string) string {
@@ -29,21 +25,22 @@ func TestCheckRefusesTheProcess(t *testing.T) {
 
 	for name, test := range map[string]struct {
 		running process
-		code    int
 		want    string
 	}{
-		"FIPS 140-3 mode": {fips, 1, "FIPS 140-3"},
-		"binary logging":  {with("GRPC_BINARY_LOG_FILTER", "*"), 1, "GRPC_BINARY_LOG_FILTER is set"},
-		"HTTP/2 debug":    {with("GODEBUG", "cpu.aes=off,http2debug=2"), 1, "http2debug"},
-		"another setting": {with("GODEBUG", "cpu.aes=off"), 0, ""},
+		"FIPS 140-3 mode": {fips, "FIPS 140-3"},
+		"binary logging":  {with("GRPC_BINARY_LOG_FILTER", "*"), "GRPC_BINARY_LOG_FILTER is set"},
+		"HTTP/2 debug":    {with("GODEBUG", "cpu.aes=off,http2debug=2"), "http2debug"},
 	} {
-		var out, errs strings.Builder
+		for _, command := range []string{"check", "serve"} {
+			code, stdout, stderr := started(t, test.running, command, path)
 
-		code := run([]string{"check", path}, strings.NewReader(""), &out, &errs, test.running)
-
-		if code != test.code || (code != 0 && out.String() != "") || !strings.Contains(errs.String(), test.want) {
-			t.Errorf("%s: %d, %q, %q", name, code, out.String(), errs.String())
+			if code != 1 || stdout != "" || !strings.Contains(stderr, test.want) {
+				t.Errorf("%s, %s: %d, %q, %q", name, command, code, stdout, stderr)
+			}
 		}
+	}
+	if code, _, stderr := started(t, with("GODEBUG", "cpu.aes=off"), "check", path); code != 0 {
+		t.Errorf("another GODEBUG setting: %d, %q", code, stderr)
 	}
 }
 

@@ -77,6 +77,8 @@ with the rules for fetching it.
 
 ## List
 
+The core does not serve `List` yet and answers `UNIMPLEMENTED`.
+
 `List` returns the targets that the caller has a grant for, and nothing about
 any other.
 
@@ -94,16 +96,35 @@ both.
 | `UNAUTHENTICATED` | the credential is refused |
 | `PERMISSION_DENIED` | something asked for is not granted |
 | `INVALID_ARGUMENT` | the request is malformed, or its token would be too large |
+| `RESOURCE_EXHAUSTED` | the request is larger than the core accepts |
+| `INTERNAL` | the core failed, and logs why |
 | `UNAVAILABLE` | the core cannot be reached or is stopping |
 
 The core does not say which part of a request was not granted. After
-`PERMISSION_DENIED` from `Mint` a caller MAY call `List` to see what it is
-granted. Asking for the same again helps only after the configuration has
-changed, which takes a restart of the core.
+`PERMISSION_DENIED` from `Mint` a caller MAY call `List`, once the core serves
+it, to see what it is granted. Asking for the same again helps only after the
+configuration has changed, which takes a restart of the core.
 
-After `UNAVAILABLE` a caller MAY retry after at least 1 and at most 30 seconds,
-waiting longer after each failure, by a random amount, and no longer than its
-own deadline allows.
+After `UNAVAILABLE`, `DEADLINE_EXCEEDED` or `INTERNAL` a caller MAY retry after
+at least 1 and at most 30 seconds, waiting longer after each failure, by a
+random amount, and no longer than its own deadline allows. A `Mint` that is
+asked again returns another token.
+
+## Limits
+
+| What | Limit |
+|---|---|
+| a request message | 16 KiB |
+| the headers of a request | 8 KiB |
+| calls at once on one connection | 100 |
+| connections to the core, all callers together | 256 |
+| setting up a connection | 10 seconds |
+| a connection without a call | closed after 5 minutes |
+| the age of a connection | closed after about 30 minutes, with 30 seconds for the calls on it |
+
+A caller opens a new connection when the core closes one. A secret caller's
+token lives 60 seconds, so it asks about every 30 seconds for each token that it
+goes on using.
 
 ## Secrets and tokens in logs
 

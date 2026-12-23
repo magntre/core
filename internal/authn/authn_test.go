@@ -172,7 +172,8 @@ func TestAuthenticatesACertificate(t *testing.T) {
 	} {
 		identity, err := listed.Authenticate(connection, nil)
 
-		if err != nil || identity.Caller.Name() != "by-certificate" || identity.CertificateThumbprint != certs.Thumbprint(connection.PeerCertificates[0]) {
+		if err != nil || identity.Caller.Name() != "by-certificate" || identity.CertificateThumbprint != certs.Thumbprint(connection.PeerCertificates[0]) ||
+			!identity.CertificateNotAfter.Equal(connection.PeerCertificates[0].NotAfter) {
 			t.Errorf("%s: Authenticate = %+v, %v", name, identity, err)
 		}
 	}
