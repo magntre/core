@@ -180,7 +180,8 @@ ML-DSA public key of FIPS 204, 2592 bytes, in base64url, as RFC 9964 defines it.
 
 A verifier ignores a key of another type or algorithm, a key whose `pub` is not
 such a public key in canonical base64url, and a key whose `kid` is not its
-thumbprint. A fetch that returns a key with a `priv` member has failed.
+thumbprint. A fetch that returns a key with a `priv` member, or no key that is
+not ignored, has failed.
 A set is usable when it holds a key that is not ignored and its fetch started at
 most 10 minutes ago.
 
