@@ -50,9 +50,17 @@ const (
 
 type methodSets map[string]map[string]bool
 
-type declared struct {
+type Snapshot struct {
 	scopes     methodSets
 	dimensions methodSets
+}
+
+func (s Snapshot) Holds(scope, method string) bool {
+	return s.scopes[scope][method]
+}
+
+func (s Snapshot) Enforces(dimension, method string) bool {
+	return s.dimensions[dimension][method]
 }
 
 type slot struct {
@@ -60,7 +68,7 @@ type slot struct {
 	credentials map[string]bool
 	listed      map[string]bool
 	marked      map[string]bool
-	current     atomic.Pointer[declared]
+	current     atomic.Pointer[Snapshot]
 }
 
 type table map[string]*slot
@@ -138,8 +146,8 @@ func (r *Registry) Register(caller, target string, scopes []Scope, dimensions []
 		return Registration{}, err
 	}
 	registration := Registration{Ignored: ignored}
-	var previous declared
-	if replaced := slot.current.Swap(&declared{scopes: held, dimensions: enforced}); replaced != nil {
+	var previous Snapshot
+	if replaced := slot.current.Swap(&Snapshot{scopes: held, dimensions: enforced}); replaced != nil {
 		previous = *replaced
 	} else {
 		registration.First = true
@@ -229,21 +237,21 @@ func without(methods, others map[string]bool) []string {
 	return rest
 }
 
-func (r *Registry) Check(target string, scopes, methods []string) (Answer, int) {
+func (r *Registry) Check(target string, scopes, methods []string) (Answer, int, Snapshot) {
 	slot, found := (*r.targets.Load())[target]
 	if !found || len(scopes) == 0 || len(methods) == 0 {
-		return NotHeld, 0
+		return NotHeld, 0, Snapshot{}
 	}
 	current := slot.current.Load()
 	if current == nil {
-		return Unregistered, 0
+		return Unregistered, 0, Snapshot{}
 	}
 	for i, method := range methods {
-		if !slices.ContainsFunc(scopes, func(scope string) bool { return current.scopes[scope][method] }) {
-			return NotHeld, i
+		if !slices.ContainsFunc(scopes, func(scope string) bool { return current.Holds(scope, method) }) {
+			return NotHeld, i, Snapshot{}
 		}
 	}
-	return Held, 0
+	return Held, 0, *current
 }
 
 func (r *Registry) Methods(target string, scopes []string) []string {

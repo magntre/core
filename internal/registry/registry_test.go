@@ -40,7 +40,7 @@ func register(t *testing.T, held *registry.Registry, scopes ...registry.Scope) r
 
 func check(t *testing.T, held *registry.Registry, scopes, methods []string, want registry.Answer, position int) {
 	t.Helper()
-	if answer, at := held.Check("records", scopes, methods); answer != want || at != position {
+	if answer, at, _ := held.Check("records", scopes, methods); answer != want || at != position {
 		t.Errorf("Check(%v, %v) = %v, %d, want %v, %d", scopes, methods, answer, at, want, position)
 	}
 }
@@ -138,6 +138,44 @@ func TestARegistrationSaysWhichDimensionsChanged(t *testing.T) {
 			t.Errorf("%s: %+v, want %+v", step.name, step.got, step.want)
 		}
 	}
+}
+
+func TestADimensionGivesNoMethod(t *testing.T) {
+	held := records()
+	if _, err := held.Register("records-service", "records", nil, []registry.Dimension{dimension("example.name", get)}); err != nil {
+		t.Fatal(err)
+	}
+
+	check(t, held, []string{"read"}, []string{get}, registry.NotHeld, 0)
+	if methods := held.Methods("records", []string{"read"}); len(methods) != 0 {
+		t.Errorf("Methods = %v, want none", methods)
+	}
+}
+
+func TestScopesAndDimensionsAreSeenTogether(t *testing.T) {
+	held := records()
+	register := func(methods ...string) {
+		scopes, dimensions := []registry.Scope{scope("read", methods...)}, []registry.Dimension{dimension("example.name", methods...)}
+		if _, err := held.Register("records-service", "records", scopes, dimensions); err != nil {
+			t.Error(err)
+		}
+	}
+	register(get)
+	var running sync.WaitGroup
+	running.Go(func() {
+		for i := range 200 {
+			register([]string{get, put}[:1+i%2]...)
+		}
+	})
+	running.Go(func() {
+		for range 200 {
+			answer, _, snapshot := held.Check("records", []string{"read"}, []string{get})
+			if answer != registry.Held || snapshot.Holds("read", put) != snapshot.Enforces("example.name", put) {
+				t.Errorf("Check saw two registrations at once: %v", answer)
+			}
+		}
+	})
+	running.Wait()
 }
 
 func TestARefusedRegistrationChangesNothing(t *testing.T) {
@@ -254,7 +292,7 @@ func TestAMethodIsHeldWhenAGrantedScopeHasIt(t *testing.T) {
 	check(t, held, []string{"purge"}, []string{get}, registry.NotHeld, 0)
 	check(t, held, []string{"read"}, nil, registry.NotHeld, 0)
 	check(t, held, nil, []string{get}, registry.NotHeld, 0)
-	if answer, _ := held.Check("archive", []string{"read"}, []string{get}); answer != registry.Unregistered {
+	if answer, _, _ := held.Check("archive", []string{"read"}, []string{get}); answer != registry.Unregistered {
 		t.Errorf("another target answers %v, want %v", answer, registry.Unregistered)
 	}
 }
@@ -263,7 +301,7 @@ func TestOnlyAGrantedCallerLearnsThatATargetHasNotRegistered(t *testing.T) {
 	held := records()
 	check(t, held, []string{"read"}, []string{get}, registry.Unregistered, 0)
 	check(t, held, nil, []string{get}, registry.NotHeld, 0)
-	if answer, _ := held.Check("vault", []string{"read"}, []string{get}); answer != registry.NotHeld {
+	if answer, _, _ := held.Check("vault", []string{"read"}, []string{get}); answer != registry.NotHeld {
 		t.Errorf("an unknown target answers %v, want %v", answer, registry.NotHeld)
 	}
 	register(t, held)
@@ -300,7 +338,7 @@ func TestARegistrationIsSeenWhole(t *testing.T) {
 	}
 	running.Go(func() {
 		for range 200 {
-			if answer, _ := held.Check("records", both, []string{get, put}); answer != registry.NotHeld {
+			if answer, _, _ := held.Check("records", both, []string{get, put}); answer != registry.NotHeld {
 				t.Errorf("Check saw two registrations at once: %v", answer)
 			}
 			if methods := held.Methods("records", both); len(methods) != 1 {
@@ -406,7 +444,7 @@ func TestADeclarationLosesNoRegistration(t *testing.T) {
 			}
 		})
 		running.Wait()
-		if answer, _ := held.Check("records", []string{"read"}, []string{method}); answer != registry.Held {
+		if answer, _, _ := held.Check("records", []string{"read"}, []string{method}); answer != registry.Held {
 			t.Fatalf("registration %d was lost: %v", i, answer)
 		}
 	}

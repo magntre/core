@@ -24,6 +24,13 @@ message Target {
 message Grant {
   repeated string tenants = 1;
   repeated string methods = 2;
+  repeated Matcher only = 3;
+}
+
+message Matcher {
+  string dimension = 1;
+  repeated string equals = 2;
+  repeated string prefix = 3;
 }
 
 message RegisterRequest {

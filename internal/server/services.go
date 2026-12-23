@@ -3,6 +3,8 @@ package server
 import (
 	"context"
 	"errors"
+	"maps"
+	"slices"
 	"time"
 
 	"google.golang.org/grpc/codes"
@@ -12,6 +14,7 @@ import (
 	"github.com/magntre/core/internal/authn"
 	"github.com/magntre/core/internal/mint"
 	"github.com/magntre/core/internal/registry"
+	"github.com/magntre/core/token"
 )
 
 type tokenService struct {
@@ -39,12 +42,15 @@ func (s *tokenService) refused(identity authn.Identity, asked mint.Request, err 
 	}
 	s.report.refusedMint(identity, asked, refusal)
 	switch refusal.Reason {
-	case mint.ReasonTargetNotGranted, mint.ReasonTenantNotGranted, mint.ReasonMethodNotGranted:
+	case mint.ReasonTargetNotGranted, mint.ReasonTenantNotGranted, mint.ReasonMethodNotGranted,
+		mint.ReasonRestrictionNotEnforced:
 		return status.Error(codes.PermissionDenied, "not granted")
 	case mint.ReasonTargetNotRegistered:
 		return status.Error(codes.Unavailable, "the target has not registered")
 	case mint.ReasonTokenTooLarge:
 		return status.Error(codes.InvalidArgument, "the token would be too large")
+	case mint.ReasonRestrictedDifferently:
+		return status.Error(codes.InvalidArgument, "the methods are restricted differently: ask for them apart")
 	default:
 		return status.Error(codes.InvalidArgument, "malformed request")
 	}
@@ -63,12 +69,22 @@ func (s *registryService) List(ctx context.Context, _ *platformv1.ListRequest) (
 		listed := &platformv1.Target{Name: target.Name, Address: target.Address}
 		for _, grant := range target.Grants {
 			methods := s.registry.Methods(target.Name, grant.Scopes)
-			listed.Grants = append(listed.Grants, &platformv1.Grant{Tenants: grant.Tenants, Methods: methods})
+			only := matchers(grant.Only)
+			listed.Grants = append(listed.Grants, &platformv1.Grant{Tenants: grant.Tenants, Methods: methods, Only: only})
 		}
 		response.Targets = append(response.Targets, listed)
 	}
 	s.report.listed(identity, len(response.Targets))
 	return response, nil
+}
+
+func matchers(rule token.Rule) []*platformv1.Matcher {
+	var listed []*platformv1.Matcher
+	for _, dimension := range slices.Sorted(maps.Keys(rule)) {
+		matcher := rule[dimension]
+		listed = append(listed, &platformv1.Matcher{Dimension: dimension, Equals: matcher.Equals, Prefix: matcher.Prefix})
+	}
+	return listed
 }
 
 func (s *registryService) Register(ctx context.Context, request *platformv1.RegisterRequest) (*platformv1.RegisterResponse, error) {
