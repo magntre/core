@@ -38,6 +38,21 @@ func CheckChain(chain []*x509.Certificate) error {
 	return nil
 }
 
+func CheckCallerChain(chain []*x509.Certificate) (position int, err error) {
+	if len(chain) == 0 {
+		return 0, errors.New("there is no certificate")
+	}
+	if err := CheckCaller(chain[0]); err != nil {
+		return 0, err
+	}
+	for i := range chain {
+		if err := CheckChain(chain[i : i+1]); err != nil {
+			return i, err
+		}
+	}
+	return 0, nil
+}
+
 func CheckCaller(leaf *x509.Certificate) error {
 	if leaf.IsCA {
 		return errors.New("this is a CA certificate, not the certificate of a caller")

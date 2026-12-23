@@ -68,6 +68,36 @@ func TestCheckChain(t *testing.T) {
 	}
 }
 
+func TestCheckCallerChain(t *testing.T) {
+	key := mldsaKey(t, mldsa.MLDSA87())
+	authority := mldsaKey(t, mldsa.MLDSA87())
+	smaller := mldsaKey(t, mldsa.MLDSA65())
+	leaf := issue(t, key, authority)
+	leaf.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}
+	root := issue(t, authority, authority)
+	weak := issue(t, smaller, authority)
+	weakLeaf := issue(t, smaller, authority)
+	weakLeaf.ExtKeyUsage = leaf.ExtKeyUsage
+
+	for name, test := range map[string]struct {
+		chain    []*x509.Certificate
+		position int
+		accepted bool
+	}{
+		"a caller's chain":       {[]*x509.Certificate{leaf, root}, 0, true},
+		"nothing":                {nil, 0, false},
+		"a leaf with no usage":   {[]*x509.Certificate{issue(t, key, authority), root}, 0, false},
+		"a weak second":          {[]*x509.Certificate{leaf, weak, root}, 1, false},
+		"a weak third":           {[]*x509.Certificate{leaf, root, weak}, 2, false},
+		"a weak leaf and a root": {[]*x509.Certificate{weakLeaf, root}, 0, false},
+	} {
+		position, err := CheckCallerChain(test.chain)
+		if (err == nil) != test.accepted || position != test.position {
+			t.Errorf("%s: position %d, %v", name, position, err)
+		}
+	}
+}
+
 func TestCheckCaller(t *testing.T) {
 	client, server := x509.ExtKeyUsageClientAuth, x509.ExtKeyUsageServerAuth
 
