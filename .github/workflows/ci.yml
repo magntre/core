@@ -23,7 +23,7 @@ jobs:
           path: |
             ${{ runner.temp }}/go-mod
             ${{ runner.temp }}/go-build
-          key: go-v1-${{ hashFiles('go.sum', 'tools/Dockerfile') }}
+          key: go-v1-${{ hashFiles('go.sum', 'Dockerfile') }}
       - run: ./dev check
         env:
           MAGNTRE_GO_MOD_DIR: ${{ runner.temp }}/go-mod
@@ -35,3 +35,11 @@ jobs:
             ${{ runner.temp }}/go-mod
             ${{ runner.temp }}/go-build
           key: ${{ steps.cache.outputs.cache-primary-key }}
+  image:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: sh scripts/image.sh
