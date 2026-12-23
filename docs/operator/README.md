@@ -118,6 +118,12 @@ refuses a server certificate outside its dates, but only prints the date of a CA
 of callers. It does not see the callers' certificates, so it cannot tell that one
 of them has expired. Run it as the user that runs the core.
 
+`check` also fails when `GRPC_BINARY_LOG_FILTER` is set, when `GODEBUG` has
+`http2debug`, both of which would make a running core write what connections
+carry, or in Go's FIPS 140-3 mode
+([ADR 0006](../architecture/adr/0006-the-core-does-not-run-in-fips-140-3-mode.md)).
+It sees only its own environment.
+
 `thumbprint` takes one caller certificate in PEM, not a chain and not a CA
 certificate. It must have an ML-DSA-87 key and an ML-DSA-87 signature, and its
 extended key usage must be client authentication and no other

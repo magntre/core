@@ -18,14 +18,14 @@ const (
 )
 
 func main() {
-	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
+	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr, host()))
 }
 
-func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+func run(args []string, stdin io.Reader, stdout, stderr io.Writer, running process) int {
 	var command func() (string, error)
 	switch {
 	case len(args) == 2 && args[0] == "check":
-		command = func() (string, error) { return check(args[1]) }
+		command = func() (string, error) { return check(args[1], running) }
 	case len(args) == 1 && args[0] == "thumbprint":
 		command = func() (string, error) { return thumbprint(stdin) }
 	case len(args) == 1 && args[0] == "secret-digest":
@@ -46,7 +46,10 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	return 0
 }
 
-func check(path string) (string, error) {
+func check(path string, running process) (string, error) {
+	if err := refuseProcess(running); err != nil {
+		return "", err
+	}
 	loaded, err := policy.Load(path)
 	if err != nil {
 		return "", err
