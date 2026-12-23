@@ -17,4 +17,21 @@ jobs:
         with:
           persist-credentials: false
       - run: git fetch --depth=1 origin +refs/heads/main:refs/remotes/origin/main
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        id: cache
+        with:
+          path: |
+            ${{ runner.temp }}/go-mod
+            ${{ runner.temp }}/go-build
+          key: go-v1-${{ hashFiles('go.sum', 'tools/Dockerfile') }}
       - run: ./dev check
+        env:
+          MAGNTRE_GO_MOD_DIR: ${{ runner.temp }}/go-mod
+          MAGNTRE_GO_BUILD_DIR: ${{ runner.temp }}/go-build
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        if: github.event_name == 'push' && steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ${{ runner.temp }}/go-mod
+            ${{ runner.temp }}/go-build
+          key: ${{ steps.cache.outputs.cache-primary-key }}
