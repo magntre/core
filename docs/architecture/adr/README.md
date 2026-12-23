@@ -30,3 +30,4 @@ Status: proposed | accepted (date) | accepted (date), partly superseded by NNNN 
 - [0004](0004-the-core-serves-before-every-handshake-completes.md): The core serves before every library can complete a handshake with it
 - [0005](0005-a-key-set-with-no-usable-key-is-a-failed-fetch.md): A key set with no usable key is a failed fetch
 - [0006](0006-the-core-does-not-run-in-fips-140-3-mode.md): The core does not run in Go's FIPS 140-3 mode
+- [0007](0007-the-core-is-shipped-as-source.md): The core is shipped as source, and whoever runs it builds its image

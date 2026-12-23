@@ -14,7 +14,7 @@ import (
 	"github.com/magntre/core/internal/serverfiles"
 )
 
-const drain = 10 * time.Second
+const drain = 5 * time.Second
 
 func serve(ctx context.Context, path string, logs io.Writer, running process) error {
 	if err := refuseProcess(running); err != nil {
