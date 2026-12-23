@@ -1,6 +1,9 @@
 package token
 
 import (
+	"crypto/mldsa"
+	"encoding/json/v2"
+	"reflect"
 	"testing"
 	"time"
 )
@@ -29,7 +32,7 @@ func TestParseKeySetIgnoresKeysItCannotUse(t *testing.T) {
 		}
 	}
 	set := keySet(t, now, changed("kty", "EC"), jwk(public), map[string]any{"use": "sig"})
-	if len(set.keys) != 1 || set.keys[keyID(public)] == nil {
+	if len(set.keys) != 1 || set.keys[KeyID(public)] == nil {
 		t.Errorf("%d keys", len(set.keys))
 	}
 }
@@ -61,6 +64,55 @@ func TestParseKeySetFails(t *testing.T) {
 	for name, document := range documents {
 		if _, err := ParseKeySet([]byte(document), time.Unix(testNow, 0)); err == nil {
 			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+func TestEncodeKeySet(t *testing.T) {
+	first := testKey().PublicKey()
+	other, err := mldsa.GenerateKey(mldsa.MLDSA87())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	encoded, err := EncodeKeySet(first, other.PublicKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if want := jsonOf(t, map[string]any{"keys": []any{jwk(first), jwk(other.PublicKey())}}); !sameJSON(t, encoded, []byte(want)) {
+		t.Errorf("encoded %s", encoded)
+	}
+	set, err := ParseKeySet(encoded, time.Unix(testNow, 0))
+	if err != nil || len(set.keys) != 2 {
+		t.Errorf("read back %v, %v", set, err)
+	}
+}
+
+func sameJSON(t *testing.T, one, other []byte) bool {
+	t.Helper()
+	var decoded, expected any
+	if err := json.Unmarshal(one, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(other, &expected); err != nil {
+		t.Fatal(err)
+	}
+	return reflect.DeepEqual(decoded, expected)
+}
+
+func TestEncodeKeySetRefuses(t *testing.T) {
+	smaller, err := mldsa.GenerateKey(mldsa.MLDSA65())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, keys := range map[string][]*mldsa.PublicKey{
+		"no key":      nil,
+		"a nil key":   {nil},
+		"a small key": {testKey().PublicKey(), smaller.PublicKey()},
+	} {
+		if encoded, err := EncodeKeySet(keys...); err == nil {
+			t.Errorf("%s: %s", name, encoded)
 		}
 	}
 }

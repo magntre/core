@@ -1,5 +1,16 @@
 package policy
 
+import "slices"
+
+type Server struct {
+	Listen        string   `json:"listen"`
+	Certificate   string   `json:"certificate"`
+	Key           string   `json:"key"`
+	CallerCAs     string   `json:"callerCAs"`
+	SigningKey    string   `json:"signingKey"`
+	PublishedKeys []string `json:"publishedKeys"`
+}
+
 type permission struct {
 	target string
 	tenant string
@@ -61,6 +72,16 @@ type Policy struct {
 	callers      map[string]*Caller
 	certificates map[string]*Caller
 	secrets      map[string]*Caller
+	server       *Server
+}
+
+func (p *Policy) Server() (Server, bool) {
+	if p.server == nil {
+		return Server{}, false
+	}
+	server := *p.server
+	server.PublishedKeys = slices.Clone(server.PublishedKeys)
+	return server, true
 }
 
 func (p *Policy) Issuer() string {

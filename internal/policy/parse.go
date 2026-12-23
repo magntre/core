@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -18,6 +19,7 @@ type document struct {
 	Issuer  string        `json:"issuer"`
 	Targets []targetEntry `json:"targets"`
 	Callers []callerEntry `json:"callers"`
+	Server  *Server       `json:"server"`
 }
 
 type targetEntry struct {
@@ -74,6 +76,10 @@ func Parse(data []byte) (*Policy, error) {
 		callers:      map[string]*Caller{},
 		certificates: map[string]*Caller{},
 		secrets:      map[string]*Caller{},
+		server:       file.Server,
+	}
+	if file.Server != nil {
+		check.server(*file.Server)
 	}
 	for i, entry := range file.Callers {
 		place := fmt.Sprintf("callers[%d]", i)
@@ -130,6 +136,25 @@ func (c *checker) identity(place, value string) {
 func (c *checker) listed(place string, values []string) {
 	if len(values) == 0 {
 		c.refuse(place, "must not be empty")
+	}
+}
+
+func (c *checker) server(server Server) {
+	if !isAddress(server.Listen) {
+		c.refuse("server.listen", "must be a host and a port")
+	}
+	c.path("server.certificate", server.Certificate)
+	c.path("server.key", server.Key)
+	c.path("server.callerCAs", server.CallerCAs)
+	c.path("server.signingKey", server.SigningKey)
+	for i, path := range server.PublishedKeys {
+		c.path(fmt.Sprintf("server.publishedKeys[%d]", i), path)
+	}
+}
+
+func (c *checker) path(place, value string) {
+	if !filepath.IsAbs(value) {
+		c.refuse(place, "must be an absolute path")
 	}
 }
 

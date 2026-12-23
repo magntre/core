@@ -34,7 +34,7 @@ func NewSigner(key crypto.Signer) (*Signer, error) {
 	if !ok || public.Parameters() != mldsa.MLDSA87() {
 		return nil, errors.New("token: the signing key is not " + algorithm)
 	}
-	encoded, err := encodePart(header{Algorithm: algorithm, KeyID: keyID(public), Type: tokenType})
+	encoded, err := encodePart(header{Algorithm: algorithm, KeyID: KeyID(public), Type: tokenType})
 	if err != nil {
 		return nil, err
 	}
@@ -83,7 +83,7 @@ func encodePart(value any) (string, error) {
 	return syntax.EncodeBase64(encoded), nil
 }
 
-func keyID(public *mldsa.PublicKey) string {
+func KeyID(public *mldsa.PublicKey) string {
 	members := `{"alg":"` + algorithm + `","kty":"` + keyType + `","pub":"` + syntax.EncodeBase64(public.Bytes()) + `"}`
 	return syntax.SHA384([]byte(members))
 }

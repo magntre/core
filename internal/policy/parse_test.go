@@ -2,6 +2,7 @@ package policy
 
 import (
 	"encoding/json/v2"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -42,6 +43,20 @@ func configuration() object {
 			object{"name": "idle", "secrets": list{nextSecret()}},
 		},
 	}
+}
+
+func serving() object {
+	return object{
+		"listen": "0.0.0.0:8443", "certificate": "/core/server.pem", "key": "/core/server.key",
+		"callerCAs": "/core/callers.pem", "signingKey": "/core/signing.key",
+		"publishedKeys": list{"/core/next.pub"},
+	}
+}
+
+func served(file object, member string, value any) {
+	server := serving()
+	server[member] = value
+	file["server"] = server
 }
 
 func nextSecret() string {
@@ -242,6 +257,13 @@ func TestParseRefuses(t *testing.T) {
 			func(f object) { target(f, 0)["separate"] = separate(list{remove}, list{remove}) },
 			"targets[0].separate[0]: a method is in both lists",
 		},
+		"listen without a host":  {func(f object) { served(f, "listen", ":8443") }, "server.listen: must be"},
+		"no server certificate":  {func(f object) { served(f, "certificate", "") }, "server.certificate: must be an absolute path"},
+		"relative server key":    {func(f object) { served(f, "key", "server.key") }, "server.key: must be an absolute path"},
+		"relative caller CAs":    {func(f object) { served(f, "callerCAs", "./callers.pem") }, "server.callerCAs: must be an absolute path"},
+		"no signing key":         {func(f object) { served(f, "signingKey", nil) }, "server.signingKey: must be an absolute path"},
+		"relative published key": {func(f object) { served(f, "publishedKeys", list{"/a", "b"}) }, "server.publishedKeys[1]: must be an absolute path"},
+		"empty server":           {func(f object) { f["server"] = object{} }, "server.listen: must be"},
 	}
 	for name, test := range cases {
 		file := configuration()
@@ -253,6 +275,35 @@ func TestParseRefuses(t *testing.T) {
 		case !strings.Contains(err.Error(), test.want):
 			t.Errorf("%s: error %q does not hold %q", name, err, test.want)
 		}
+	}
+}
+
+func TestParseKeepsTheServerMember(t *testing.T) {
+	without, err := Parse(encode(t, configuration()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if server, found := without.Server(); found {
+		t.Errorf("a server from a file without one: %+v", server)
+	}
+
+	file := configuration()
+	file["server"] = serving()
+	loaded, err := Parse(encode(t, file))
+	if err != nil {
+		t.Fatal(err)
+	}
+	server, found := loaded.Server()
+	want := Server{
+		Listen: "0.0.0.0:8443", Certificate: "/core/server.pem", Key: "/core/server.key",
+		CallerCAs: "/core/callers.pem", SigningKey: "/core/signing.key", PublishedKeys: []string{"/core/next.pub"},
+	}
+	if !found || !reflect.DeepEqual(server, want) {
+		t.Errorf("server %+v, %t", server, found)
+	}
+	server.PublishedKeys[0] = "changed"
+	if again, _ := loaded.Server(); again.PublishedKeys[0] != "/core/next.pub" {
+		t.Error("a change to the returned value changed the policy")
 	}
 }
 

@@ -1,18 +1,25 @@
 package main
 
 import (
+	"crypto"
 	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/x509"
+	"encoding/json/v2"
 	"encoding/pem"
 	"math/big"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"testing/iotest"
+	"time"
 
+	"github.com/magntre/core/internal/certtest"
+	"github.com/magntre/core/internal/serverfiles"
 	"github.com/magntre/core/internal/syntax"
+	"github.com/magntre/core/token"
 )
 
 func execute(stdin string, args ...string) (code int, stdout, stderr string) {
@@ -123,5 +130,82 @@ func TestCheck(t *testing.T) {
 		if code != test.code || stdout != test.stdout || !strings.Contains(stderr, test.stderr) {
 			t.Errorf("%s: %d, %q, %q", name, code, stdout, stderr)
 		}
+	}
+}
+
+func TestDescribeSaysWhatHasExpired(t *testing.T) {
+	now := time.Date(2030, 1, 2, 0, 0, 0, 0, time.UTC)
+	files := &serverfiles.Loaded{KeyIDs: []string{"one", "two"}, Expiries: []serverfiles.Expiry{
+		{Place: "server.callerCAs[0]", At: now.Add(-24 * time.Hour)},
+		{Place: "server.callerCAs[1]", At: now.Add(24 * time.Hour)},
+	}}
+
+	got := describe(files, now)
+
+	want := []string{
+		"signing key one",
+		"published key two",
+		"server.callerCAs[0] expired 2030-01-01T00:00:00Z",
+		"server.callerCAs[1] expires 2030-01-03T00:00:00Z",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("%q", got)
+	}
+}
+
+func TestCheckReadsTheServerFiles(t *testing.T) {
+	directory := t.TempDir()
+	write := func(name, kind string, der []byte) string {
+		path := filepath.Join(directory, name)
+		if err := os.WriteFile(path, pem.EncodeToMemory(&pem.Block{Type: kind, Bytes: der}), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	private := func(key crypto.Signer) []byte {
+		der, err := x509.MarshalPKCS8PrivateKey(key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return der
+	}
+	serverKey, signingKey := certtest.Key(t, mldsa.MLDSA87()), certtest.Key(t, mldsa.MLDSA87())
+	server := certtest.Leaf(t, serverKey, certtest.Root(t, certtest.Key(t, mldsa.MLDSA87())), x509.ExtKeyUsageServerAuth)
+	callers := certtest.Root(t, certtest.Key(t, mldsa.MLDSA87()))
+	configuration, err := json.Marshal(map[string]any{
+		"issuer": "core.example", "targets": []any{}, "callers": []any{},
+		"server": map[string]any{
+			"listen":      "127.0.0.1:8443",
+			"certificate": write("server.pem", "CERTIFICATE", server.Certificate.Raw),
+			"key":         write("server.key", "PRIVATE KEY", private(serverKey)),
+			"callerCAs":   write("callers.pem", "CERTIFICATE", callers.Certificate.Raw),
+			"signingKey":  write("signing.key", "PRIVATE KEY", private(signingKey)),
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(directory, "policy.json")
+	if err := os.WriteFile(path, configuration, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	code, stdout, stderr := execute("", "check", path)
+
+	public := signingKey.Public().(*mldsa.PublicKey)
+	want := "ok: targets 0, callers 0\n" +
+		"signing key " + token.KeyID(public) + "\n" +
+		"server.certificate[0] expires " + server.Certificate.NotAfter.UTC().Format(time.RFC3339) + "\n" +
+		"server.callerCAs[0] expires " + callers.Certificate.NotAfter.UTC().Format(time.RFC3339) + "\n"
+	if code != 0 || stdout != want || stderr != "" {
+		t.Errorf("%d, %q, %q", code, stdout, stderr)
+	}
+
+	if err := os.Remove(filepath.Join(directory, "signing.key")); err != nil {
+		t.Fatal(err)
+	}
+	code, stdout, stderr = execute("", "check", path)
+	if code != 1 || stdout != "" || !strings.Contains(stderr, "server.signingKey: cannot be read") {
+		t.Errorf("without the signing key: %d, %q, %q", code, stdout, stderr)
 	}
 }

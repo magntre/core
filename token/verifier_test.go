@@ -135,7 +135,7 @@ func jsonOf(t testing.TB, value any) string {
 }
 
 func jwk(public *mldsa.PublicKey) map[string]any {
-	return map[string]any{"kty": "AKP", "alg": "ML-DSA-87", "pub": syntax.EncodeBase64(public.Bytes()), "kid": keyID(public)}
+	return map[string]any{"kty": "AKP", "alg": "ML-DSA-87", "pub": syntax.EncodeBase64(public.Bytes()), "kid": KeyID(public)}
 }
 
 func keySet(t testing.TB, fetched time.Time, keys ...map[string]any) *KeySet {
@@ -170,7 +170,7 @@ func sign(t testing.TB, message []byte) []byte {
 
 func newAttempt(t testing.TB) *attempt {
 	return &attempt{
-		header: map[string]any{"alg": "ML-DSA-87", "kid": keyID(testKey().PublicKey()), "typ": "magntre+jwt"},
+		header: map[string]any{"alg": "ML-DSA-87", "kid": KeyID(testKey().PublicKey()), "typ": "magntre+jwt"},
 		claims: map[string]any{
 			"iss": testIssuer, "aud": testAudience, "sub": "caller", "tenant": "tenant-1",
 			"methods": []string{testMethod}, "iat": testNow, "exp": testNow + 60, "jti": "identifier",
