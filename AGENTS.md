@@ -29,8 +29,10 @@ isn't in that list, it is a plugin.
   core mints only for a tenant that the caller is granted.
 - Never log, trace or return a token, a credential or a key. The signing key
   lives in a file, never in an image, a repository or a database.
-- No state at runtime in v1: a static operator configuration file and a signing
-  key file, no database, no self-registration, one instance.
+- One instance and no database in v1: a static operator configuration file and
+  a signing key file. The only state at runtime is what targets register their
+  scopes to hold, in memory (ADR 0008). The operator grants scopes; a target
+  decides which of its methods a scope of its own holds.
 - No names of other existing platforms or products in repository text.
   Standards such as RFC numbers are fine.
 

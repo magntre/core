@@ -6,6 +6,7 @@ option go_package = "github.com/magntre/core/gen/magntre/platform/v1;platformv1"
 
 service RegistryService {
   rpc List(ListRequest) returns (ListResponse);
+  rpc Register(RegisterRequest) returns (RegisterResponse);
 }
 
 message ListRequest {}
@@ -23,4 +24,18 @@ message Target {
 message Grant {
   repeated string tenants = 1;
   repeated string methods = 2;
+}
+
+message RegisterRequest {
+  string target = 1;
+  repeated Scope scopes = 2;
+}
+
+message Scope {
+  string name = 1;
+  repeated string methods = 2;
+}
+
+message RegisterResponse {
+  repeated string ignored_scopes = 1;
 }
