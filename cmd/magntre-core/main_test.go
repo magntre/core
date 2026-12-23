@@ -22,9 +22,13 @@ import (
 	"github.com/magntre/core/token"
 )
 
+func quiet() process {
+	return process{getenv: func(string) string { return "" }}
+}
+
 func execute(stdin string, args ...string) (code int, stdout, stderr string) {
 	var out, errs strings.Builder
-	code = run(args, strings.NewReader(stdin), &out, &errs)
+	code = run(args, strings.NewReader(stdin), &out, &errs, quiet())
 	return code, out.String(), errs.String()
 }
 
@@ -76,7 +80,7 @@ func TestCommandsReportAFailedRead(t *testing.T) {
 	for _, command := range []string{"thumbprint", "secret-digest"} {
 		var out, errs strings.Builder
 
-		code := run([]string{command}, iotest.ErrReader(os.ErrClosed), &out, &errs)
+		code := run([]string{command}, iotest.ErrReader(os.ErrClosed), &out, &errs, quiet())
 
 		if code != 1 || out.String() != "" || !strings.Contains(errs.String(), os.ErrClosed.Error()) {
 			t.Errorf("%s: %d, %q, %q", command, code, out.String(), errs.String())

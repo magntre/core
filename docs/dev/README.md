@@ -47,7 +47,9 @@ change the tag, the digest and the `go` line of `go.mod` in one pull request.
 different releases, or when `tools/Dockerfile` holds anything but pinned `FROM`
 lines and the copy of `buf`. It cannot tell whether a digest is the right one
 for its tag, so a reviewer checks that. A Go security release is taken up
-promptly. The containers ignore any `go.work` file, so the modules that are
+promptly. At every move, look at whether the release lets
+[ADR 0006](../architecture/adr/0006-the-core-does-not-run-in-fips-140-3-mode.md)
+be replaced. The containers ignore any `go.work` file, so the modules that are
 built are those of `go.mod`.
 
 ## Dependency updates
