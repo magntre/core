@@ -27,8 +27,17 @@ func mldsaKey(t *testing.T, parameters mldsa.Parameters) crypto.Signer {
 
 func selfSigned(t *testing.T, key crypto.Signer, authority bool) (der, encoded []byte) {
 	t.Helper()
-	template := &x509.Certificate{SerialNumber: big.NewInt(1), IsCA: authority, BasicConstraintsValid: true}
-	der, err := x509.CreateCertificate(rand.Reader, template, template, key.Public(), key)
+	return issued(t, &x509.Certificate{
+		SerialNumber:          big.NewInt(1),
+		IsCA:                  authority,
+		BasicConstraintsValid: true,
+		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+	}, key, key)
+}
+
+func issued(t *testing.T, template *x509.Certificate, subject, issuer crypto.Signer) (der, encoded []byte) {
+	t.Helper()
+	der, err := x509.CreateCertificate(rand.Reader, template, template, subject.Public(), issuer)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,8 +62,14 @@ func TestCertificateThumbprintRefuses(t *testing.T) {
 	key := mldsaKey(t, mldsa.MLDSA87())
 	der, leaf := selfSigned(t, key, false)
 	_, authority := selfSigned(t, key, true)
-	_, smaller := selfSigned(t, mldsaKey(t, mldsa.MLDSA65()), false)
+	smallerKey := mldsaKey(t, mldsa.MLDSA65())
+	_, smaller := selfSigned(t, smallerKey, false)
 	_, classical := selfSigned(t, ecdsaKey, false)
+	_, unlimited := issued(t, &x509.Certificate{SerialNumber: big.NewInt(1)}, key, key)
+	_, signedBySmaller := issued(t, &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+	}, key, smallerKey)
 
 	for name, data := range map[string][]byte{
 		"nothing":           nil,
@@ -66,6 +81,8 @@ func TestCertificateThumbprintRefuses(t *testing.T) {
 		"a CA":              authority,
 		"ML-DSA-65":         smaller,
 		"ECDSA":             classical,
+		"no key usage":      unlimited,
+		"signed otherwise":  signedBySmaller,
 	} {
 		if got, err := CertificateThumbprint(data); err == nil || got != "" {
 			t.Errorf("%s: accepted", name)

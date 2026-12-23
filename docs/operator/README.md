@@ -52,8 +52,11 @@ refused. It does not look at certificates, so it cannot tell that one has
 expired.
 
 `thumbprint` takes one caller certificate in PEM, not a chain and not a CA
-certificate, with an ML-DSA-87 key. A listed certificate must also chain to the
-CA of caller certificates, which is configured once the core serves requests.
+certificate. It must have an ML-DSA-87 key and an ML-DSA-87 signature, and its
+extended key usage must be client authentication and no other
+(`extendedKeyUsage = clientAuth` in an OpenSSL extension file). A listed
+certificate must also chain to the CA of caller certificates, which is
+configured once the core serves requests.
 
 ## Credentials
 
