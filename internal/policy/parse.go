@@ -237,7 +237,7 @@ func (c *checker) caller(place string, entry callerEntry) *Caller {
 	c.digests(place+".certificates", entry.Certificates)
 	c.digests(place+".secrets", entry.Secrets)
 
-	caller := &Caller{name: entry.Name, certificate: len(entry.Certificates) > 0, held: map[holding][]string{}}
+	caller := &Caller{name: entry.Name, certificate: len(entry.Certificates) > 0, held: map[holding][]Grant{}}
 	granted := map[string]map[string]string{}
 	for i, grant := range entry.Grants {
 		c.grant(fmt.Sprintf("%s.grants[%d]", place, i), entry, grant, caller, granted)
