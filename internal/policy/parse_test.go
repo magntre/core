@@ -73,35 +73,41 @@ func encode(t *testing.T, file object) []byte {
 	return data
 }
 
-func TestAllowsOnlyWhatIsGranted(t *testing.T) {
+func TestCheckSaysWhatIsNotGranted(t *testing.T) {
 	policy, err := Parse(encode(t, configuration()))
 	if err != nil {
 		t.Fatal(err)
 	}
 	cases := []struct {
-		name, caller, audience, tenant string
-		methods                        []string
-		want                           bool
+		name, caller, target, tenant string
+		methods                      []string
+		gap                          Gap
+		position                     int
 	}{
-		{"one grant", "reader", "records", "tenant-a", []string{get}, true},
-		{"another grant of the same caller", "reader", "records", "tenant-b", []string{put}, true},
-		{"several tenants in a grant", "writer", "records", "tenant-b", []string{put}, true},
-		{"repeated method", "reader", "records", "tenant-a", []string{get, get}, true},
-		{"another target", "reader", "archive", "tenant-a", []string{get}, false},
-		{"another tenant", "reader", "records", "tenant-b", []string{get}, false},
-		{"another method", "reader", "records", "tenant-a", []string{put}, false},
-		{"one method too many", "reader", "records", "tenant-a", []string{get, put}, false},
-		{"another caller's grant", "writer", "records", "tenant-a", []string{get}, false},
-		{"no grant", "idle", "records", "tenant-a", []string{get}, false},
-		{"no method", "reader", "records", "tenant-a", nil, false},
+		{"one grant", "reader", "records", "tenant-a", []string{get}, Granted, 0},
+		{"another grant of the same caller", "reader", "records", "tenant-b", []string{put}, Granted, 0},
+		{"several tenants in a grant", "writer", "records", "tenant-b", []string{put}, Granted, 0},
+		{"repeated method", "reader", "records", "tenant-a", []string{get, get}, Granted, 0},
+		{"another target", "reader", "archive", "tenant-a", []string{get}, TargetNotGranted, 0},
+		{"a target nobody lists", "reader", "nowhere", "tenant-a", []string{get}, TargetNotGranted, 0},
+		{"another tenant", "reader", "records", "tenant-c", []string{get}, TenantNotGranted, 0},
+		{"a method of another tenant", "reader", "records", "tenant-b", []string{get}, MethodNotGranted, 0},
+		{"another method", "reader", "records", "tenant-a", []string{put}, MethodNotGranted, 0},
+		{"one method too many", "reader", "records", "tenant-a", []string{get, put}, MethodNotGranted, 1},
+		{"the middle one of three", "reader", "records", "tenant-a", []string{get, remove, get}, MethodNotGranted, 1},
+		{"the first of two", "reader", "records", "tenant-a", []string{put, remove}, MethodNotGranted, 0},
+		{"another caller's grant", "writer", "records", "tenant-a", []string{get}, MethodNotGranted, 0},
+		{"no grant", "idle", "records", "tenant-a", []string{get}, TargetNotGranted, 0},
+		{"no method", "reader", "records", "tenant-a", nil, MethodNotGranted, 0},
 	}
 	for _, test := range cases {
 		found, ok := policy.Caller(test.caller)
 		if !ok {
 			t.Fatalf("%s: no caller %s", test.name, test.caller)
 		}
-		if got := found.Allows(test.audience, test.tenant, test.methods); got != test.want {
-			t.Errorf("%s: Allows = %v, want %v", test.name, got, test.want)
+		gap, position := found.Check(test.target, test.tenant, test.methods)
+		if gap != test.gap || position != test.position {
+			t.Errorf("%s: Check = %d, %d, want %d, %d", test.name, gap, position, test.gap, test.position)
 		}
 	}
 	if _, found := policy.Caller("nobody"); found {
@@ -109,6 +115,14 @@ func TestAllowsOnlyWhatIsGranted(t *testing.T) {
 	}
 	if targets, callers := policy.Size(); targets != 2 || callers != 3 {
 		t.Errorf("Size = %d, %d, want 2, 3", targets, callers)
+	}
+	if got := policy.Issuer(); got != "core.example" {
+		t.Errorf("Issuer = %q", got)
+	}
+	for name, want := range map[string]bool{"reader": true, "writer": false, "idle": false} {
+		if found, _ := policy.Caller(name); found.UsesCertificate() != want {
+			t.Errorf("%s: UsesCertificate = %v, want %v", name, !want, want)
+		}
 	}
 }
 

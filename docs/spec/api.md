@@ -50,8 +50,9 @@ method path is as the token specification says. A request that breaks a rule of
 this table is `INVALID_ARGUMENT`. A well formed target, tenant or method that
 is not granted, one that does not exist included, is `PERMISSION_DENIED`.
 
-The token lists exactly the methods asked for. All of them are granted or the
-request is refused: the core never returns a token with fewer.
+The token lists exactly the methods asked for, repeats included. All of them
+are granted or the request is refused: the core never returns a token with
+fewer.
 
 | Field of the response | Value |
 |---|---|

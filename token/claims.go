@@ -6,12 +6,6 @@ import (
 	"github.com/magntre/core/internal/syntax"
 )
 
-const (
-	maxMethods        = 16
-	maxBoundSeconds   = 300
-	maxUnboundSeconds = 60
-)
-
 type Claims struct {
 	Issuer                string
 	Audience              string
@@ -43,8 +37,8 @@ func (c Claims) checkLimits() error {
 			return fmt.Errorf("token: %s must be 1 to %d ASCII characters from 0x21 to 0x7E", claim.name, syntax.MaxIdentityBytes)
 		}
 	}
-	if len(c.Methods) == 0 || len(c.Methods) > maxMethods {
-		return fmt.Errorf("token: methods must list 1 to %d paths", maxMethods)
+	if len(c.Methods) == 0 || len(c.Methods) > syntax.MaxMethods {
+		return fmt.Errorf("token: methods must list 1 to %d paths", syntax.MaxMethods)
 	}
 	for _, method := range c.Methods {
 		if !syntax.IsMethodPath(method) {
@@ -58,10 +52,7 @@ func (c Claims) checkLimits() error {
 }
 
 func (c Claims) checkLifetime() error {
-	longest := int64(maxUnboundSeconds)
-	if c.CertificateThumbprint != "" {
-		longest = maxBoundSeconds
-	}
+	longest := syntax.LongestLifetime(c.CertificateThumbprint != "")
 	if c.Expires <= c.IssuedAt || uint64(c.Expires-c.IssuedAt) > uint64(longest) {
 		return fmt.Errorf("token: exp must be 1 to %d seconds after iat", longest)
 	}
