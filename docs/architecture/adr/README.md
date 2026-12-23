@@ -27,3 +27,4 @@ Status: proposed | accepted (date) | accepted (date), partly superseded by NNNN 
 - [0001](0001-the-core-is-written-in-go.md): The core is written in Go
 - [0002](0002-tokens-and-tls-target-cnsa-2-0.md): Tokens and TLS target CNSA 2.0
 - [0003](0003-callers-the-core-api-and-configuration.md): Callers, the core's API and the operator's configuration
+- [0004](0004-the-core-serves-before-every-handshake-completes.md): The core serves before every library can complete a handshake with it

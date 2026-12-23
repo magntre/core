@@ -257,6 +257,16 @@ func TestRefusesACertificate(t *testing.T) {
 	}
 }
 
+func TestARuleRefusalNamesItsCertificate(t *testing.T) {
+	weakAbove := underASmallerRoot(t)
+
+	identity, err := authenticator(t, fixed(now), certs.Thumbprint(weakAbove[0])).Authenticate(presenting(weakAbove), nil)
+
+	if refusal := refusalOf(t, "a weak intermediate", identity, err); refusal.Position != 1 {
+		t.Errorf("chain[%d], want chain[1]: %v", refusal.Position, err)
+	}
+}
+
 func TestNewRefusesAMissingDependency(t *testing.T) {
 	for name, build := range map[string]func() (*Authenticator, error){
 		"no directory": func() (*Authenticator, error) { return New(nil, time.Now) },

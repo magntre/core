@@ -34,6 +34,13 @@ one with a certificate and any `authorization` entry, one with a certificate
 that breaks the [TLS rules](token.md#tls), is outside its dates or is not
 listed, and one with a secret that is not sent as above or is not listed.
 
+Until the core moves to a Go release that completes every handshake (ADR 0004),
+some TLS libraries send it no certificate. A certificate caller built on one is
+refused as a caller that presents no credential. Until then it can authenticate
+only with a secret, which the operator configures in place of its certificates:
+its tokens live at most 60 seconds, and it cannot hold a method marked for
+certificate callers.
+
 ## Mint
 
 `Mint` returns a [token](token.md) for one target and one tenant. The caller's

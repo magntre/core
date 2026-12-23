@@ -1,6 +1,6 @@
 # 0002: Tokens and TLS target CNSA 2.0
 
-Status: accepted (2026-12-22)
+Status: accepted (2026-12-22), partly superseded by 0004 (the server waiting for a Go release that completes every handshake)
 
 ## Context
 

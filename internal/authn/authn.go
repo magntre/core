@@ -111,13 +111,8 @@ func checkChain(chain []*x509.Certificate, now time.Time) *Refusal {
 			return &Refusal{Reason: ReasonCertificateExpired, Position: i, Date: certificate.NotAfter}
 		}
 	}
-	if err := certs.CheckCaller(chain[0]); err != nil {
-		return &Refusal{Reason: ReasonCertificateRules, Rule: err}
-	}
-	for i := range chain {
-		if err := certs.CheckChain(chain[i : i+1]); err != nil {
-			return &Refusal{Reason: ReasonCertificateRules, Position: i, Rule: err}
-		}
+	if position, err := certs.CheckCallerChain(chain); err != nil {
+		return &Refusal{Reason: ReasonCertificateRules, Position: position, Rule: err}
 	}
 	return nil
 }
