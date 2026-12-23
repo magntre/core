@@ -16,5 +16,5 @@ case "$1" in
 esac
 
 mkdir -p "$root/.claude" "$root/.review" "$root/.github"
-docker compose -f "$root/compose.yaml" build --quiet "$1" >&2
-exec docker compose -f "$root/compose.yaml" run --rm "$@"
+docker compose --env-file /dev/null -f "$root/compose.yaml" build --quiet "$1" >&2
+exec docker compose --env-file /dev/null -f "$root/compose.yaml" run --rm "$@"
