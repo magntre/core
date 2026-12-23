@@ -42,7 +42,7 @@ func Load(server policy.Server, now time.Time) (*Loaded, error) {
 	signingKey := l.privateKey("server.signingKey", server.SigningKey)
 	l.serverChain(chain, key)
 	pool := l.callerPool(callers)
-	published := l.publishedKeys(server.PublishedKeys, signingKey)
+	published := l.publishedKeys(server.PublishedKeys, signingKey, chain, callers)
 	if len(l.problems) == 0 {
 		l.apart(chain, pool)
 	}
@@ -134,9 +134,11 @@ func (l *loader) apart(chain []*x509.Certificate, callers *x509.CertPool) {
 	}
 }
 
-func (l *loader) publishedKeys(paths []string, signingKey *mldsa.PrivateKey) []*mldsa.PublicKey {
+func (l *loader) publishedKeys(paths []string, signingKey *mldsa.PrivateKey, chain, callers []*x509.Certificate) []*mldsa.PublicKey {
 	var published []*mldsa.PublicKey
 	if signingKey != nil {
+		l.ofNoCertificate("server.signingKey", signingKey.PublicKey(), "server.certificate", chain)
+		l.ofNoCertificate("server.signingKey", signingKey.PublicKey(), "server.callerCAs", callers)
 		published = append(published, signingKey.PublicKey())
 	}
 	for i, path := range paths {
@@ -148,9 +150,19 @@ func (l *loader) publishedKeys(paths []string, signingKey *mldsa.PrivateKey) []*
 		if slices.ContainsFunc(published, func(other *mldsa.PublicKey) bool { return other.Equal(public) }) {
 			l.refuse(place, errors.New("this key is published already"))
 		}
+		l.ofNoCertificate(place, public, "server.certificate", chain)
+		l.ofNoCertificate(place, public, "server.callerCAs", callers)
 		published = append(published, public)
 	}
 	return published
+}
+
+func (l *loader) ofNoCertificate(place string, public *mldsa.PublicKey, member string, certificates []*x509.Certificate) {
+	for i, certificate := range certificates {
+		if public.Equal(certificate.PublicKey) {
+			l.refuse(place, fmt.Errorf("is also the key of %s[%d]", member, i))
+		}
+	}
 }
 
 func date(at time.Time) string {
