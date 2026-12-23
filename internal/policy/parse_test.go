@@ -112,6 +112,35 @@ func TestAllowsOnlyWhatIsGranted(t *testing.T) {
 	}
 }
 
+func TestFindsACallerByItsCredential(t *testing.T) {
+	policy, err := Parse(encode(t, configuration()))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for name, test := range map[string]struct {
+		find       func(string) (*Caller, bool)
+		credential string
+		want       string
+	}{
+		"a certificate":               {policy.CallerOfCertificate, certificate, "reader"},
+		"another of the same caller":  {policy.CallerOfCertificate, nextOne, "reader"},
+		"a secret":                    {policy.CallerOfSecret, secret, "writer"},
+		"a secret as a certificate":   {policy.CallerOfCertificate, secret, ""},
+		"a certificate as a secret":   {policy.CallerOfSecret, certificate, ""},
+		"a certificate nobody listed": {policy.CallerOfCertificate, syntax.SHA384([]byte("other")), ""},
+		"nothing":                     {policy.CallerOfSecret, "", ""},
+	} {
+		caller, found := test.find(test.credential)
+		switch {
+		case found != (test.want != ""):
+			t.Errorf("%s: found = %v", name, found)
+		case found && caller.Name() != test.want:
+			t.Errorf("%s: found %s, want %s", name, caller.Name(), test.want)
+		}
+	}
+}
+
 func TestParseRefuses(t *testing.T) {
 	cases := map[string]struct {
 		change func(object)
