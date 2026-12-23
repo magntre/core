@@ -69,6 +69,7 @@ func Parse(data []byte) (*Policy, error) {
 		check.target(fmt.Sprintf("targets[%d]", i), target)
 	}
 	policy := &Policy{
+		issuer:       file.Issuer,
 		targets:      len(file.Targets),
 		callers:      map[string]*Caller{},
 		certificates: map[string]*Caller{},
@@ -187,7 +188,7 @@ func (c *checker) caller(place string, entry callerEntry) *Caller {
 	c.digests(place+".certificates", entry.Certificates)
 	c.digests(place+".secrets", entry.Secrets)
 
-	caller := &Caller{name: entry.Name, held: map[permission]bool{}}
+	caller := &Caller{name: entry.Name, certificate: len(entry.Certificates) > 0, held: map[permission]bool{}}
 	granted := map[string]string{}
 	for i, grant := range entry.Grants {
 		c.grant(fmt.Sprintf("%s.grants[%d]", place, i), entry, grant, caller, granted)
