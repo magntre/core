@@ -2,7 +2,7 @@
 
 How a caller calls the core. The messages are in the proto files of the package
 [`magntre.platform.v1`](../../proto/magntre/platform/v1/), and the reasons are
-in ADR 0003. The words MUST, MUST NOT and MAY have the meaning of RFC 2119.
+in ADR 0003. The words MUST, MUST NOT, SHOULD and MAY have the meaning of RFC 2119.
 
 The API is gRPC, over the [TLS rules of the token specification](token.md#tls).
 
@@ -77,8 +77,6 @@ with the rules for fetching it.
 
 ## List
 
-The core does not serve `List` yet and answers `UNIMPLEMENTED`.
-
 `List` returns the targets that the caller has a grant for, and nothing about
 any other.
 
@@ -88,6 +86,19 @@ to it verifies the server certificate against that host. A `Grant` gives each of
 its `methods`, which are full gRPC method paths, for each of its `tenants`.
 Grants add up, but a method is granted for a tenant only where one grant lists
 both.
+
+Grants may overlap and repeat. The order of targets, grants, tenants and
+methods means nothing. A caller without a grant gets an answer with no target.
+
+The answer changes only when the core restarts, and the core does not say that
+it did. A caller that keeps the answer SHOULD ask again after
+`PERMISSION_DENIED` from `Mint` and when it cannot connect to a target, waiting
+between asks as after `UNAVAILABLE` ([Refusals](#refusals)).
+
+One `Mint` takes at most 16 methods, so a caller that is granted more asks for
+those it needs. The answer grows with the caller's grants: a caller with very
+many may have to raise the limit of its library on a received message, which is
+often 4 MiB.
 
 ## Refusals
 
@@ -101,9 +112,9 @@ both.
 | `UNAVAILABLE` | the core cannot be reached or is stopping |
 
 The core does not say which part of a request was not granted. After
-`PERMISSION_DENIED` from `Mint` a caller MAY call `List`, once the core serves
-it, to see what it is granted. Asking for the same again helps only after the
-configuration has changed, which takes a restart of the core.
+`PERMISSION_DENIED` from `Mint` a caller MAY call `List` to see what it is
+granted. Asking `Mint` for the same again helps only after the configuration has
+changed, which takes a restart of the core.
 
 After `UNAVAILABLE`, `DEADLINE_EXCEEDED` or `INTERNAL` a caller MAY retry after
 at least 1 and at most 30 seconds, waiting longer after each failure, by a

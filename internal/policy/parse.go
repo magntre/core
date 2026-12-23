@@ -253,10 +253,8 @@ func (c *checker) grant(place string, entry callerEntry, grant grant, caller *Ca
 			c.refuse(at, "only a certificate caller may hold this method")
 		}
 		granted[method] = at
-		for _, tenant := range grant.Tenants {
-			caller.held[permission{grant.Target, tenant, method}] = true
-		}
 	}
+	caller.hold(grant.Target, target.Address, Grant{Tenants: grant.Tenants, Methods: grant.Methods})
 }
 
 func (c *checker) keptApart(granted map[string]string) {

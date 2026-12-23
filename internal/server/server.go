@@ -79,6 +79,7 @@ func New(settings Settings, authenticator Authenticator, minter Minter, report *
 	)
 	platformv1.RegisterTokenServiceServer(served, &tokenService{minter: minter, report: report})
 	platformv1.RegisterKeyServiceServer(served, &keyService{set: string(settings.KeySet)})
+	platformv1.RegisterRegistryServiceServer(served, &registryService{report: report})
 	return &Server{
 		grpc:     served,
 		report:   report,

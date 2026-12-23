@@ -47,6 +47,25 @@ func (s *tokenService) refused(identity authn.Identity, asked mint.Request, err 
 	}
 }
 
+type registryService struct {
+	platformv1.UnimplementedRegistryServiceServer
+	report *Reporter
+}
+
+func (s *registryService) List(ctx context.Context, _ *platformv1.ListRequest) (*platformv1.ListResponse, error) {
+	identity, _ := ctx.Value(identityKey{}).(authn.Identity)
+	response := &platformv1.ListResponse{}
+	for _, target := range identity.Caller.Targets() {
+		listed := &platformv1.Target{Name: target.Name, Address: target.Address}
+		for _, grant := range target.Grants {
+			listed.Grants = append(listed.Grants, &platformv1.Grant{Tenants: grant.Tenants, Methods: grant.Methods})
+		}
+		response.Targets = append(response.Targets, listed)
+	}
+	s.report.listed(identity, len(response.Targets))
+	return response, nil
+}
+
 type keyService struct {
 	platformv1.UnimplementedKeyServiceServer
 	set string

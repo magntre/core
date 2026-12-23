@@ -141,6 +141,69 @@ func TestCheckSaysWhatIsNotGranted(t *testing.T) {
 	}
 }
 
+func targetsOf(t *testing.T, file object, name string) (*Caller, []Target) {
+	t.Helper()
+	policy, err := Parse(encode(t, file))
+	if err != nil {
+		t.Fatal(err)
+	}
+	found, ok := policy.Caller(name)
+	if !ok {
+		t.Fatalf("no caller %s", name)
+	}
+	return found, found.Targets()
+}
+
+func TestTargetsAreWhatACallerIsGranted(t *testing.T) {
+	spread := configuration()
+	caller(spread, 0)["grants"] = list{
+		object{"target": "archive", "tenants": list{"tenant-a"}, "methods": list{get}},
+		object{"target": "records", "tenants": list{"tenant-a"}, "methods": list{put, put}},
+		object{"target": "archive", "tenants": list{"tenant-b"}, "methods": list{remove}},
+	}
+	grant := func(method string, tenants ...string) Grant {
+		return Grant{Tenants: tenants, Methods: []string{method}}
+	}
+	records := func(grants ...Grant) Target {
+		return Target{Name: "records", Address: "records.internal:8443", Grants: grants}
+	}
+
+	for name, test := range map[string]struct {
+		file   object
+		caller string
+		want   []Target
+	}{
+		"two grants for one target": {configuration(), "reader", []Target{records(grant(get, "tenant-a"), grant(put, "tenant-b"))}},
+		"two tenants in one grant":  {configuration(), "writer", []Target{records(grant(put, "tenant-a", "tenant-b"))}},
+		"no grant":                  {configuration(), "idle", nil},
+		"targets in the order first named, repeats kept": {spread, "reader", []Target{
+			{Name: "archive", Address: "[::1]:443", Grants: []Grant{grant(get, "tenant-a"), grant(remove, "tenant-b")}},
+			records(Grant{Tenants: []string{"tenant-a"}, Methods: []string{put, put}}),
+		}},
+	} {
+		if _, got := targetsOf(t, test.file, test.caller); !reflect.DeepEqual(got, test.want) {
+			t.Errorf("%s: %+v", name, got)
+		}
+	}
+}
+
+func TestChangingWhatTargetsReturnsChangesNothing(t *testing.T) {
+	found, got := targetsOf(t, configuration(), "reader")
+	_, want := targetsOf(t, configuration(), "reader")
+
+	got[0].Grants[0].Tenants[0] = "tenant-c"
+	got[0].Grants[0].Methods[0] = remove
+	got[0].Grants[1] = Grant{}
+	got[0].Address = "elsewhere:1"
+
+	if after := found.Targets(); !reflect.DeepEqual(after, want) {
+		t.Errorf("%+v", after)
+	}
+	if gap, _ := found.Check("records", "tenant-a", []string{get}); gap != Granted {
+		t.Errorf("Check = %d", gap)
+	}
+}
+
 func TestFindsACallerByItsCredential(t *testing.T) {
 	policy, err := Parse(encode(t, configuration()))
 	if err != nil {

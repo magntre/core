@@ -10,6 +10,7 @@ import (
 	"encoding/json/v2"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
@@ -25,6 +26,8 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/emptypb"
 
 	platformv1 "github.com/magntre/core/gen/magntre/platform/v1"
 	"github.com/magntre/core/internal/authn"
@@ -75,19 +78,27 @@ type harness struct {
 	serverRoot, caller certtest.Issued
 	secret             string
 	listener           *bufconn.Listener
+	serving            *Server
 	logs               buffer
 	stop               func() error
 }
 
 func authenticatorAndMinter(t *testing.T, thumbprint, digest string) (*authn.Authenticator, *mint.Minter, *mldsa.PublicKey) {
 	t.Helper()
-	grant := []any{map[string]any{"target": "records", "tenants": []string{"tenant-a"}, "methods": []string{granted}}}
+	grant := func(target, tenant, method string) map[string]any {
+		return map[string]any{"target": target, "tenants": []string{tenant}, "methods": []string{method}}
+	}
+	shared := grant("records", "tenant-a", granted)
 	configuration, err := json.Marshal(map[string]any{
-		"issuer":  "core.example",
-		"targets": []any{map[string]any{"name": "records", "address": "records.internal:8443", "methods": []string{granted, other}}},
+		"issuer": "core.example",
+		"targets": []any{
+			map[string]any{"name": "records", "address": "records.internal:8443", "methods": []string{granted, other}},
+			map[string]any{"name": "archive", "address": "[::1]:443", "methods": []string{granted}},
+			map[string]any{"name": "vault", "address": "vault.internal:8443", "methods": []string{granted}},
+		},
 		"callers": []any{
-			map[string]any{"name": "binder", "certificates": []string{thumbprint}, "grants": grant},
-			map[string]any{"name": "importer", "secrets": []string{digest}, "grants": grant},
+			map[string]any{"name": "binder", "certificates": []string{thumbprint}, "grants": []any{shared, grant("records", "tenant-b", other)}},
+			map[string]any{"name": "importer", "secrets": []string{digest}, "grants": []any{shared, grant("archive", "tenant-c", granted)}},
 		},
 	})
 	if err != nil {
@@ -152,6 +163,7 @@ func start(t *testing.T) *harness {
 	if err != nil {
 		t.Fatal(err)
 	}
+	h.serving = serving
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- serving.Serve(ctx, h.listener) }()
@@ -305,13 +317,86 @@ func TestRefusals(t *testing.T) {
 	if answer, err := client.Mint(unlisted, asked()); status.Code(err) != codes.Unauthenticated || answer.GetToken() != "" {
 		t.Errorf("Mint with a secret that is not listed: %v", err)
 	}
-	_, err = platformv1.NewRegistryServiceClient(plain).List(t.Context(), &platformv1.ListRequest{})
-	if status.Code(err) != codes.Unimplemented {
-		t.Errorf("List: %v", err)
-	}
 	long := metadata.AppendToOutgoingContext(t.Context(), "padding", strings.Repeat("a", maxHeaderBytes+1))
 	if _, err := platformv1.NewKeyServiceClient(plain).GetKeys(long, &platformv1.GetKeysRequest{}); err == nil {
 		t.Error("headers over the limit were accepted")
+	}
+}
+
+func TestEachCallerIsListedItsOwnGrants(t *testing.T) {
+	h := start(t)
+	bound, unbound := h.dial(t, h.clientTLS(true)), h.dial(t, h.clientTLS(false))
+	grant := func(tenant, method string) *platformv1.Grant {
+		return &platformv1.Grant{Tenants: []string{tenant}, Methods: []string{method}}
+	}
+	records := func(grants ...*platformv1.Grant) *platformv1.Target {
+		return &platformv1.Target{Name: "records", Address: "records.internal:8443", Grants: grants}
+	}
+
+	for name, test := range map[string]struct {
+		connection *grpc.ClientConn
+		ctx        context.Context
+		want       []*platformv1.Target
+	}{
+		"binder": {bound, t.Context(), []*platformv1.Target{
+			records(grant("tenant-a", granted), grant("tenant-b", other)),
+		}},
+		"importer": {unbound, h.withSecret(t), []*platformv1.Target{
+			records(grant("tenant-a", granted)),
+			{Name: "archive", Address: "[::1]:443", Grants: []*platformv1.Grant{grant("tenant-c", granted)}},
+		}},
+	} {
+		answer, err := platformv1.NewRegistryServiceClient(test.connection).List(test.ctx, &platformv1.ListRequest{})
+		if err != nil || !proto.Equal(answer, &platformv1.ListResponse{Targets: test.want}) {
+			t.Errorf("%s: %v, %v", name, answer, err)
+		}
+	}
+	if err := h.stop(); err != nil {
+		t.Fatal(err)
+	}
+
+	listed := map[any]map[string]any{}
+	for line := range strings.Lines(h.logs.String()) {
+		var entry map[string]any
+		if err := json.Unmarshal([]byte(line), &entry); err != nil {
+			t.Fatal(err)
+		}
+		if entry["msg"] == "registry listed" {
+			delete(entry, "time")
+			listed[entry["caller"]] = entry
+		}
+	}
+	for caller, targets := range map[string]float64{"binder": 1, "importer": 2} {
+		want := map[string]any{"level": "INFO", "msg": "registry listed", "caller": caller, "targets": targets}
+		if !maps.Equal(listed[caller], want) {
+			t.Errorf("%s: logged %v", caller, listed[caller])
+		}
+	}
+}
+
+func TestOnlyGetKeysIsServedWithoutACredential(t *testing.T) {
+	h := start(t)
+	connection := h.dial(t, h.clientTLS(false))
+	var methods int
+
+	for service, info := range h.serving.grpc.GetServiceInfo() {
+		for _, method := range info.Methods {
+			name := "/" + service + "/" + method.Name
+			want := codes.Unauthenticated
+			if name == platformv1.KeyService_GetKeys_FullMethodName {
+				want = codes.OK
+			}
+
+			err := connection.Invoke(t.Context(), name, &emptypb.Empty{}, &emptypb.Empty{})
+
+			if status.Code(err) != want {
+				t.Errorf("%s: %v", name, err)
+			}
+			methods++
+		}
+	}
+	if methods < 3 {
+		t.Errorf("%d methods are served", methods)
 	}
 }
 

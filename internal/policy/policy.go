@@ -26,9 +26,21 @@ const (
 	MethodNotGranted
 )
 
+type Target struct {
+	Name    string
+	Address string
+	Grants  []Grant
+}
+
+type Grant struct {
+	Tenants []string
+	Methods []string
+}
+
 type Caller struct {
 	name        string
 	certificate bool
+	targets     []Target
 	held        map[permission]bool
 }
 
@@ -38,6 +50,32 @@ func (c *Caller) Name() string {
 
 func (c *Caller) UsesCertificate() bool {
 	return c.certificate
+}
+
+func (c *Caller) Targets() []Target {
+	targets := slices.Clone(c.targets)
+	for i := range targets {
+		grants := slices.Clone(targets[i].Grants)
+		for j := range grants {
+			grants[j] = Grant{Tenants: slices.Clone(grants[j].Tenants), Methods: slices.Clone(grants[j].Methods)}
+		}
+		targets[i].Grants = grants
+	}
+	return targets
+}
+
+func (c *Caller) hold(target, address string, granted Grant) {
+	i := slices.IndexFunc(c.targets, func(held Target) bool { return held.Name == target })
+	if i < 0 {
+		i = len(c.targets)
+		c.targets = append(c.targets, Target{Name: target, Address: address})
+	}
+	c.targets[i].Grants = append(c.targets[i].Grants, granted)
+	for _, tenant := range granted.Tenants {
+		for _, method := range granted.Methods {
+			c.held[permission{target, tenant, method}] = true
+		}
+	}
 }
 
 func (c *Caller) Check(target, tenant string, methods []string) (Gap, int) {
