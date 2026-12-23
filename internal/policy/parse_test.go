@@ -3,16 +3,18 @@ package policy
 import (
 	"encoding/json/v2"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/magntre/core/internal/registry"
 	"github.com/magntre/core/internal/syntax"
 )
 
 const (
-	get    = "/example.v1.RecordService/Get"
-	put    = "/example.v1.RecordService/Put"
-	remove = "/example.v1.RecordService/Remove"
+	read   = "read"
+	write  = "write"
+	remove = "remove"
 )
 
 var (
@@ -29,16 +31,16 @@ func configuration() object {
 	return object{
 		"issuer": "core.example",
 		"targets": list{
-			object{"name": "records", "address": "records.internal:8443", "methods": list{get, put, remove}},
-			object{"name": "archive", "address": "[::1]:443", "methods": list{get, remove}},
+			object{"name": "records", "address": "records.internal:8443", "registeredBy": "writer", "scopes": list{read, write, remove}},
+			object{"name": "archive", "address": "[::1]:443", "registeredBy": "idle", "scopes": list{read, remove}},
 		},
 		"callers": list{
 			object{"name": "reader", "certificates": list{certificate, nextOne}, "grants": list{
-				object{"target": "records", "tenants": list{"tenant-a"}, "methods": list{get}},
-				object{"target": "records", "tenants": list{"tenant-b"}, "methods": list{put}},
+				object{"target": "records", "tenants": list{"tenant-a"}, "scopes": list{read}},
+				object{"target": "records", "tenants": list{"tenant-b"}, "scopes": list{write}},
 			}},
 			object{"name": "writer", "secrets": list{secret}, "grants": list{
-				object{"target": "records", "tenants": list{"tenant-a", "tenant-b"}, "methods": list{put}},
+				object{"target": "records", "tenants": list{"tenant-a", "tenant-b"}, "scopes": list{write}},
 			}},
 			object{"name": "idle", "secrets": list{nextSecret()}},
 		},
@@ -75,8 +77,8 @@ func grantOf(file object, i, j int) object {
 	return caller(file, i)["grants"].(list)[j].(object)
 }
 
-func separate(methods, from list) list {
-	return list{object{"methods": methods, "from": from}}
+func separate(scopes, from list) list {
+	return list{object{"scopes": scopes, "from": from}}
 }
 
 func encode(t *testing.T, file object) []byte {
@@ -88,41 +90,32 @@ func encode(t *testing.T, file object) []byte {
 	return data
 }
 
-func TestCheckSaysWhatIsNotGranted(t *testing.T) {
+func TestScopesSaysWhatACallerHolds(t *testing.T) {
 	policy, err := Parse(encode(t, configuration()))
 	if err != nil {
 		t.Fatal(err)
 	}
 	cases := []struct {
 		name, caller, target, tenant string
-		methods                      []string
+		scopes                       []string
 		gap                          Gap
-		position                     int
 	}{
-		{"one grant", "reader", "records", "tenant-a", []string{get}, Granted, 0},
-		{"another grant of the same caller", "reader", "records", "tenant-b", []string{put}, Granted, 0},
-		{"several tenants in a grant", "writer", "records", "tenant-b", []string{put}, Granted, 0},
-		{"repeated method", "reader", "records", "tenant-a", []string{get, get}, Granted, 0},
-		{"another target", "reader", "archive", "tenant-a", []string{get}, TargetNotGranted, 0},
-		{"a target nobody lists", "reader", "nowhere", "tenant-a", []string{get}, TargetNotGranted, 0},
-		{"another tenant", "reader", "records", "tenant-c", []string{get}, TenantNotGranted, 0},
-		{"a method of another tenant", "reader", "records", "tenant-b", []string{get}, MethodNotGranted, 0},
-		{"another method", "reader", "records", "tenant-a", []string{put}, MethodNotGranted, 0},
-		{"one method too many", "reader", "records", "tenant-a", []string{get, put}, MethodNotGranted, 1},
-		{"the middle one of three", "reader", "records", "tenant-a", []string{get, remove, get}, MethodNotGranted, 1},
-		{"the first of two", "reader", "records", "tenant-a", []string{put, remove}, MethodNotGranted, 0},
-		{"another caller's grant", "writer", "records", "tenant-a", []string{get}, MethodNotGranted, 0},
-		{"no grant", "idle", "records", "tenant-a", []string{get}, TargetNotGranted, 0},
-		{"no method", "reader", "records", "tenant-a", nil, MethodNotGranted, 0},
+		{"one grant", "reader", "records", "tenant-a", []string{read}, Granted},
+		{"another grant of the same caller", "reader", "records", "tenant-b", []string{write}, Granted},
+		{"several tenants in a grant", "writer", "records", "tenant-b", []string{write}, Granted},
+		{"another target", "reader", "archive", "tenant-a", nil, TargetNotGranted},
+		{"a target nobody lists", "reader", "nowhere", "tenant-a", nil, TargetNotGranted},
+		{"another tenant", "reader", "records", "tenant-c", nil, TenantNotGranted},
+		{"no grant", "idle", "records", "tenant-a", nil, TargetNotGranted},
 	}
 	for _, test := range cases {
 		found, ok := policy.Caller(test.caller)
 		if !ok {
 			t.Fatalf("%s: no caller %s", test.name, test.caller)
 		}
-		gap, position := found.Check(test.target, test.tenant, test.methods)
-		if gap != test.gap || position != test.position {
-			t.Errorf("%s: Check = %d, %d, want %d, %d", test.name, gap, position, test.gap, test.position)
+		scopes, gap := found.Scopes(test.target, test.tenant)
+		if !slices.Equal(scopes, test.scopes) || gap != test.gap {
+			t.Errorf("%s: Scopes = %v, %d, want %v, %d", test.name, scopes, gap, test.scopes, test.gap)
 		}
 	}
 	if _, found := policy.Caller("nobody"); found {
@@ -138,6 +131,40 @@ func TestCheckSaysWhatIsNotGranted(t *testing.T) {
 		if found, _ := policy.Caller(name); found.UsesCertificate() != want {
 			t.Errorf("%s: UsesCertificate = %v, want %v", name, !want, want)
 		}
+	}
+}
+
+func TestScopesOfSeveralGrantsAddUp(t *testing.T) {
+	file := configuration()
+	grantOf(file, 0, 1)["tenants"] = list{"tenant-a"}
+	found, _ := targetsOf(t, file, "reader")
+
+	if scopes, gap := found.Scopes("records", "tenant-a"); gap != Granted || !slices.Equal(scopes, []string{read, write}) {
+		t.Errorf("Scopes = %v, %d", scopes, gap)
+	}
+}
+
+func TestDeclarationsSayWhatTargetsMayRegister(t *testing.T) {
+	file := configuration()
+	target(file, 0)["certificateOnly"] = list{remove}
+	target(file, 0)["separate"] = separate(list{remove}, list{write})
+	policy, err := Parse(encode(t, file))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []registry.Target{
+		{Name: "records", Registrar: "writer", Scopes: []string{read, write, remove}, Marked: []string{remove, remove, write}},
+		{Name: "archive", Registrar: "idle", Scopes: []string{read, remove}},
+	}
+
+	got := policy.Declarations()
+
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("%+v", got)
+	}
+	got[0].Scopes[0], got[0].Marked[0], got[1] = "changed", "changed", registry.Target{}
+	if again := policy.Declarations(); !reflect.DeepEqual(again, want) {
+		t.Errorf("a change to the returned value changed the policy: %+v", again)
 	}
 }
 
@@ -157,12 +184,12 @@ func targetsOf(t *testing.T, file object, name string) (*Caller, []Target) {
 func TestTargetsAreWhatACallerIsGranted(t *testing.T) {
 	spread := configuration()
 	caller(spread, 0)["grants"] = list{
-		object{"target": "archive", "tenants": list{"tenant-a"}, "methods": list{get}},
-		object{"target": "records", "tenants": list{"tenant-a"}, "methods": list{put, put}},
-		object{"target": "archive", "tenants": list{"tenant-b"}, "methods": list{remove}},
+		object{"target": "archive", "tenants": list{"tenant-a"}, "scopes": list{read}},
+		object{"target": "records", "tenants": list{"tenant-a"}, "scopes": list{write, write}},
+		object{"target": "archive", "tenants": list{"tenant-b"}, "scopes": list{remove}},
 	}
-	grant := func(method string, tenants ...string) Grant {
-		return Grant{Tenants: tenants, Methods: []string{method}}
+	grant := func(scope string, tenants ...string) Grant {
+		return Grant{Tenants: tenants, Scopes: []string{scope}}
 	}
 	records := func(grants ...Grant) Target {
 		return Target{Name: "records", Address: "records.internal:8443", Grants: grants}
@@ -173,12 +200,12 @@ func TestTargetsAreWhatACallerIsGranted(t *testing.T) {
 		caller string
 		want   []Target
 	}{
-		"two grants for one target": {configuration(), "reader", []Target{records(grant(get, "tenant-a"), grant(put, "tenant-b"))}},
-		"two tenants in one grant":  {configuration(), "writer", []Target{records(grant(put, "tenant-a", "tenant-b"))}},
+		"two grants for one target": {configuration(), "reader", []Target{records(grant(read, "tenant-a"), grant(write, "tenant-b"))}},
+		"two tenants in one grant":  {configuration(), "writer", []Target{records(grant(write, "tenant-a", "tenant-b"))}},
 		"no grant":                  {configuration(), "idle", nil},
 		"targets in the order first named, repeats kept": {spread, "reader", []Target{
-			{Name: "archive", Address: "[::1]:443", Grants: []Grant{grant(get, "tenant-a"), grant(remove, "tenant-b")}},
-			records(Grant{Tenants: []string{"tenant-a"}, Methods: []string{put, put}}),
+			{Name: "archive", Address: "[::1]:443", Grants: []Grant{grant(read, "tenant-a"), grant(remove, "tenant-b")}},
+			records(Grant{Tenants: []string{"tenant-a"}, Scopes: []string{write, write}}),
 		}},
 	} {
 		if _, got := targetsOf(t, test.file, test.caller); !reflect.DeepEqual(got, test.want) {
@@ -187,20 +214,22 @@ func TestTargetsAreWhatACallerIsGranted(t *testing.T) {
 	}
 }
 
-func TestChangingWhatTargetsReturnsChangesNothing(t *testing.T) {
+func TestChangingWhatIsReturnedChangesNothing(t *testing.T) {
 	found, got := targetsOf(t, configuration(), "reader")
 	_, want := targetsOf(t, configuration(), "reader")
+	scopes, _ := found.Scopes("records", "tenant-a")
 
 	got[0].Grants[0].Tenants[0] = "tenant-c"
-	got[0].Grants[0].Methods[0] = remove
+	got[0].Grants[0].Scopes[0] = remove
 	got[0].Grants[1] = Grant{}
 	got[0].Address = "elsewhere:1"
+	scopes[0] = remove
 
 	if after := found.Targets(); !reflect.DeepEqual(after, want) {
 		t.Errorf("%+v", after)
 	}
-	if gap, _ := found.Check("records", "tenant-a", []string{get}); gap != Granted {
-		t.Errorf("Check = %d", gap)
+	if after, _ := found.Scopes("records", "tenant-a"); !slices.Equal(after, []string{read}) {
+		t.Errorf("Scopes = %v", after)
 	}
 }
 
@@ -238,28 +267,35 @@ func TestParseRefuses(t *testing.T) {
 		change func(object)
 		want   string
 	}{
-		"no issuer":        {func(f object) { delete(f, "issuer") }, "issuer: must be"},
-		"issuer too long":  {func(f object) { f["issuer"] = strings.Repeat("a", 129) }, "issuer: must be"},
-		"target name":      {func(f object) { target(f, 1)["name"] = "a b" }, "targets[1].name: must be"},
-		"caller name":      {func(f object) { caller(f, 1)["name"] = "é" }, "callers[1].name: must be"},
-		"tenant":           {func(f object) { grantOf(f, 0, 1)["tenants"] = list{"a\x7f"} }, "callers[0].grants[1].tenants[0]: must be"},
-		"two targets":      {func(f object) { target(f, 1)["name"] = "records" }, "targets[1].name: another target"},
-		"two callers":      {func(f object) { caller(f, 1)["name"] = "reader" }, "callers[1].name: another caller"},
-		"no address":       {func(f object) { delete(target(f, 0), "address") }, "targets[0].address: must be"},
-		"no port":          {func(f object) { target(f, 0)["address"] = "records.internal" }, "targets[0].address"},
-		"no host":          {func(f object) { target(f, 0)["address"] = ":8443" }, "targets[0].address"},
-		"port zero":        {func(f object) { target(f, 0)["address"] = "host:0" }, "targets[0].address"},
-		"port too high":    {func(f object) { target(f, 0)["address"] = "host:65536" }, "targets[0].address"},
-		"port by name":     {func(f object) { target(f, 0)["address"] = "host:https" }, "targets[0].address"},
-		"space in host":    {func(f object) { target(f, 0)["address"] = "a b:443" }, "targets[0].address"},
-		"path in host":     {func(f object) { target(f, 0)["address"] = "host/path:443" }, "targets[0].address"},
-		"user in host":     {func(f object) { target(f, 0)["address"] = "user@host:443" }, "targets[0].address"},
-		"no methods":       {func(f object) { target(f, 1)["methods"] = list{} }, "targets[1].methods: must not be empty"},
-		"not a path":       {func(f object) { target(f, 1)["methods"] = list{get, "Put"} }, "targets[1].methods[1]: must be"},
-		"no credential":    {func(f object) { delete(caller(f, 2), "secrets") }, "callers[2]: must have"},
-		"both kinds":       {func(f object) { caller(f, 0)["secrets"] = list{syntax.SHA384(nil)} }, "callers[0]: must have"},
-		"short thumbprint": {func(f object) { caller(f, 0)["certificates"] = list{certificate[1:]} }, "callers[0].certificates[0]: must be a SHA-384"},
-		"padded digest":    {func(f object) { caller(f, 1)["secrets"] = list{secret[:63] + "="} }, "callers[1].secrets[0]: must be a SHA-384"},
+		"no issuer":       {func(f object) { delete(f, "issuer") }, "issuer: must be"},
+		"issuer too long": {func(f object) { f["issuer"] = strings.Repeat("a", 129) }, "issuer: must be"},
+		"target name":     {func(f object) { target(f, 1)["name"] = "a b" }, "targets[1].name: must be"},
+		"caller name":     {func(f object) { caller(f, 1)["name"] = "é" }, "callers[1].name: must be"},
+		"tenant":          {func(f object) { grantOf(f, 0, 1)["tenants"] = list{"a\x7f"} }, "callers[0].grants[1].tenants[0]: must be"},
+		"two targets":     {func(f object) { target(f, 1)["name"] = "records" }, "targets[1].name: another target"},
+		"two callers":     {func(f object) { caller(f, 1)["name"] = "reader" }, "callers[1].name: another caller"},
+		"no address":      {func(f object) { delete(target(f, 0), "address") }, "targets[0].address: must be"},
+		"no port":         {func(f object) { target(f, 0)["address"] = "records.internal" }, "targets[0].address"},
+		"no host":         {func(f object) { target(f, 0)["address"] = ":8443" }, "targets[0].address"},
+		"port zero":       {func(f object) { target(f, 0)["address"] = "host:0" }, "targets[0].address"},
+		"port too high":   {func(f object) { target(f, 0)["address"] = "host:65536" }, "targets[0].address"},
+		"port by name":    {func(f object) { target(f, 0)["address"] = "host:https" }, "targets[0].address"},
+		"space in host":   {func(f object) { target(f, 0)["address"] = "a b:443" }, "targets[0].address"},
+		"path in host":    {func(f object) { target(f, 0)["address"] = "host/path:443" }, "targets[0].address"},
+		"user in host":    {func(f object) { target(f, 0)["address"] = "user@host:443" }, "targets[0].address"},
+		"no scopes":       {func(f object) { target(f, 1)["scopes"] = list{} }, "targets[1].scopes: must not be empty"},
+		"scope name":      {func(f object) { target(f, 1)["scopes"] = list{read, "a b"} }, "targets[1].scopes[1]: must be"},
+		"no registrar":    {func(f object) { delete(target(f, 0), "registeredBy") }, "targets[0].registeredBy: no caller"},
+		"unknown registrar": {
+			func(f object) { target(f, 1)["registeredBy"] = "nobody" },
+			"targets[1].registeredBy: no caller",
+		},
+		"methods of a target": {func(f object) { target(f, 0)["methods"] = list{"/a.S/M"} }, "unknown member"},
+		"methods of a grant":  {func(f object) { grantOf(f, 0, 0)["methods"] = list{"/a.S/M"} }, "unknown member"},
+		"no credential":       {func(f object) { delete(caller(f, 2), "secrets") }, "callers[2]: must have"},
+		"both kinds":          {func(f object) { caller(f, 0)["secrets"] = list{syntax.SHA384(nil)} }, "callers[0]: must have"},
+		"short thumbprint":    {func(f object) { caller(f, 0)["certificates"] = list{certificate[1:]} }, "callers[0].certificates[0]: must be a SHA-384"},
+		"padded digest":       {func(f object) { caller(f, 1)["secrets"] = list{secret[:63] + "="} }, "callers[1].secrets[0]: must be a SHA-384"},
 		"listed twice by one caller": {
 			func(f object) { caller(f, 0)["certificates"] = list{certificate, certificate} },
 			"callers[0].certificates[1]: listed before",
@@ -273,52 +309,42 @@ func TestParseRefuses(t *testing.T) {
 			"callers[1].secrets[0]: listed before",
 		},
 		"unknown target": {func(f object) { grantOf(f, 0, 0)["target"] = "other" }, "callers[0].grants[0].target: no target"},
-		"unlisted method": {
-			func(f object) { grantOf(f, 0, 0)["methods"] = list{get, "/a.S/M"} },
-			"callers[0].grants[0].methods[1]: not a method the target lists",
+		"unlisted scope": {
+			func(f object) { grantOf(f, 0, 0)["scopes"] = list{read, "other"} },
+			"callers[0].grants[0].scopes[1]: not a scope the target lists",
 		},
-		"no tenants":       {func(f object) { grantOf(f, 0, 0)["tenants"] = list{} }, "callers[0].grants[0].tenants: must not be empty"},
-		"no grant methods": {func(f object) { delete(grantOf(f, 0, 0), "methods") }, "callers[0].grants[0].methods: must not be empty"},
+		"no tenants":      {func(f object) { grantOf(f, 0, 0)["tenants"] = list{} }, "callers[0].grants[0].tenants: must not be empty"},
+		"no grant scopes": {func(f object) { delete(grantOf(f, 0, 0), "scopes") }, "callers[0].grants[0].scopes: must not be empty"},
 		"certificate only, held with a secret": {
-			func(f object) { target(f, 0)["certificateOnly"] = list{put} },
-			"callers[1].grants[0].methods[0]: only a certificate caller",
+			func(f object) { target(f, 0)["certificateOnly"] = list{write} },
+			"callers[1].grants[0].scopes[0]: only a certificate caller",
 		},
 		"certificate only, not listed": {
-			func(f object) { target(f, 0)["certificateOnly"] = list{"/a.S/M"} },
-			"targets[0].certificateOnly[0]: not a method the target lists",
+			func(f object) { target(f, 0)["certificateOnly"] = list{"other"} },
+			"targets[0].certificateOnly[0]: not a scope the target lists",
 		},
 		"held together across grants and tenants": {
-			func(f object) { target(f, 0)["separate"] = separate(list{get}, list{remove, put}) },
-			"callers[0].grants[0].methods[0] and callers[0].grants[1].methods[0]: no caller may hold both, by targets[0].separate[0]",
+			func(f object) { target(f, 0)["separate"] = separate(list{read}, list{remove, write}) },
+			"callers[0].grants[0].scopes[0] and callers[0].grants[1].scopes[0]: no caller may hold both, by targets[0].separate[0]",
 		},
 		"held together in one grant": {
 			func(f object) {
-				target(f, 0)["separate"] = separate(list{get}, list{put})
-				grantOf(f, 1, 0)["methods"] = list{get, put}
+				target(f, 0)["separate"] = separate(list{read}, list{write})
+				grantOf(f, 1, 0)["scopes"] = list{read, write}
 			},
-			"callers[1].grants[0].methods[0] and callers[1].grants[0].methods[1]: no caller may hold both",
+			"callers[1].grants[0].scopes[0] and callers[1].grants[0].scopes[1]: no caller may hold both",
 		},
-		"held together across targets": {
-			func(f object) {
-				target(f, 1)["separate"] = separate(list{put}, list{remove})
-				grantOf(f, 1, 0)["target"] = "records"
-				caller(f, 1)["grants"] = append(caller(f, 1)["grants"].(list),
-					object{"target": "archive", "tenants": list{"tenant-c"}, "methods": list{remove}})
-				target(f, 1)["methods"] = list{put, remove}
-			},
-			"callers[1].grants[0].methods[0] and callers[1].grants[1].methods[0]: no caller may hold both, by targets[1].separate[0]",
-		},
-		"separation of an unlisted method": {
-			func(f object) { target(f, 1)["separate"] = separate(list{put}, list{get}) },
-			"targets[1].separate[0].methods[0]: not a method the target lists",
+		"separation of an unlisted scope": {
+			func(f object) { target(f, 1)["separate"] = separate(list{write}, list{read}) },
+			"targets[1].separate[0].scopes[0]: not a scope the target lists",
 		},
 		"separation with one side": {
-			func(f object) { target(f, 0)["separate"] = separate(list{get}, list{}) },
+			func(f object) { target(f, 0)["separate"] = separate(list{read}, list{}) },
 			"targets[0].separate[0].from: must not be empty",
 		},
-		"method on both sides": {
+		"scope on both sides": {
 			func(f object) { target(f, 0)["separate"] = separate(list{remove}, list{remove}) },
-			"targets[0].separate[0]: a method is in both lists",
+			"targets[0].separate[0]: a scope is in both lists",
 		},
 		"listen without a host":  {func(f object) { served(f, "listen", ":8443") }, "server.listen: must be"},
 		"no server certificate":  {func(f object) { served(f, "certificate", "") }, "server.certificate: must be an absolute path"},
@@ -372,8 +398,19 @@ func TestParseKeepsTheServerMember(t *testing.T) {
 
 func TestParseAcceptsMarksThatHold(t *testing.T) {
 	file := configuration()
-	target(file, 0)["certificateOnly"] = list{get}
-	target(file, 0)["separate"] = separate(list{get}, list{remove})
+	target(file, 0)["certificateOnly"] = list{read}
+	target(file, 0)["separate"] = separate(list{read}, list{remove})
+
+	if _, err := Parse(encode(t, file)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMarksCountWithinOneTarget(t *testing.T) {
+	file := configuration()
+	target(file, 0)["separate"] = separate(list{write}, list{remove})
+	caller(file, 1)["grants"] = append(caller(file, 1)["grants"].(list),
+		object{"target": "archive", "tenants": list{"tenant-c"}, "scopes": list{remove}})
 
 	if _, err := Parse(encode(t, file)); err != nil {
 		t.Fatal(err)
@@ -451,8 +488,8 @@ func TestParseNeverRepeatsAValue(t *testing.T) {
 		return value
 	}
 	file := configuration()
-	target(file, 0)["certificateOnly"] = list{put}
-	target(file, 0)["separate"] = separate(list{get}, list{put})
+	target(file, 0)["certificateOnly"] = list{write}
+	target(file, 0)["separate"] = separate(list{read}, list{write})
 	repeated := configuration()
 	repeated["targets"] = list{target(repeated, 0), target(repeated, 0)}
 	for _, i := range []int{0, 1} {

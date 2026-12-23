@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/magntre/core/internal/registry"
 	"github.com/magntre/core/internal/syntax"
 )
 
@@ -25,14 +26,15 @@ type document struct {
 type targetEntry struct {
 	Name            string       `json:"name"`
 	Address         string       `json:"address"`
-	Methods         []string     `json:"methods"`
+	RegisteredBy    string       `json:"registeredBy"`
+	Scopes          []string     `json:"scopes"`
 	CertificateOnly []string     `json:"certificateOnly"`
 	Separate        []separation `json:"separate"`
 }
 
 type separation struct {
-	Methods []string `json:"methods"`
-	From    []string `json:"from"`
+	Scopes []string `json:"scopes"`
+	From   []string `json:"from"`
 }
 
 type callerEntry struct {
@@ -45,11 +47,12 @@ type callerEntry struct {
 type grant struct {
 	Target  string   `json:"target"`
 	Tenants []string `json:"tenants"`
-	Methods []string `json:"methods"`
+	Scopes  []string `json:"scopes"`
 }
 
 type mark struct {
-	place string
+	place  string
+	target string
 	separation
 }
 
@@ -72,7 +75,6 @@ func Parse(data []byte) (*Policy, error) {
 	}
 	policy := &Policy{
 		issuer:       file.Issuer,
-		targets:      len(file.Targets),
 		callers:      map[string]*Caller{},
 		certificates: map[string]*Caller{},
 		secrets:      map[string]*Caller{},
@@ -95,10 +97,24 @@ func Parse(data []byte) (*Policy, error) {
 			policy.secrets[digest] = caller
 		}
 	}
+	for i, target := range file.Targets {
+		if policy.callers[target.RegisteredBy] == nil {
+			check.refuse(fmt.Sprintf("targets[%d].registeredBy", i), "no caller has this name")
+		}
+		policy.targets = append(policy.targets, declaration(target))
+	}
 	if err := errors.Join(check.problems...); err != nil {
 		return nil, err
 	}
 	return policy, nil
+}
+
+func declaration(target targetEntry) registry.Target {
+	marked := slices.Clone(target.CertificateOnly)
+	for _, separate := range target.Separate {
+		marked = append(append(marked, separate.Scopes...), separate.From...)
+	}
+	return registry.Target{Name: target.Name, Registrar: target.RegisteredBy, Scopes: target.Scopes, Marked: marked}
 }
 
 func decodingProblem(data []byte, err error) error {
@@ -158,10 +174,10 @@ func (c *checker) path(place, value string) {
 	}
 }
 
-func (c *checker) methodsOf(place string, target targetEntry, methods []string) {
-	for i, method := range methods {
-		if !slices.Contains(target.Methods, method) {
-			c.refuse(fmt.Sprintf("%s[%d]", place, i), "not a method the target lists")
+func (c *checker) scopesOf(place string, target targetEntry, scopes []string) {
+	for i, scope := range scopes {
+		if !slices.Contains(target.Scopes, scope) {
+			c.refuse(fmt.Sprintf("%s[%d]", place, i), "not a scope the target lists")
 		}
 	}
 }
@@ -176,23 +192,21 @@ func (c *checker) target(place string, target targetEntry) {
 	if !isAddress(target.Address) {
 		c.refuse(place+".address", "must be a host and a port")
 	}
-	c.listed(place+".methods", target.Methods)
-	for i, method := range target.Methods {
-		if !syntax.IsMethodPath(method) {
-			c.refuse(fmt.Sprintf("%s.methods[%d]", place, i), "must be a full gRPC method path")
-		}
+	c.listed(place+".scopes", target.Scopes)
+	for i, scope := range target.Scopes {
+		c.identity(fmt.Sprintf("%s.scopes[%d]", place, i), scope)
 	}
-	c.methodsOf(place+".certificateOnly", target, target.CertificateOnly)
+	c.scopesOf(place+".certificateOnly", target, target.CertificateOnly)
 	for i, separate := range target.Separate {
 		at := fmt.Sprintf("%s.separate[%d]", place, i)
-		c.listed(at+".methods", separate.Methods)
+		c.listed(at+".scopes", separate.Scopes)
 		c.listed(at+".from", separate.From)
-		c.methodsOf(at+".methods", target, separate.Methods)
-		c.methodsOf(at+".from", target, separate.From)
-		if slices.ContainsFunc(separate.Methods, func(method string) bool { return slices.Contains(separate.From, method) }) {
-			c.refuse(at, "a method is in both lists")
+		c.scopesOf(at+".scopes", target, separate.Scopes)
+		c.scopesOf(at+".from", target, separate.From)
+		if slices.ContainsFunc(separate.Scopes, func(scope string) bool { return slices.Contains(separate.From, scope) }) {
+			c.refuse(at, "a scope is in both lists")
 		}
-		c.separations = append(c.separations, mark{at, separate})
+		c.separations = append(c.separations, mark{at, target.Name, separate})
 	}
 }
 
@@ -213,8 +227,8 @@ func (c *checker) caller(place string, entry callerEntry) *Caller {
 	c.digests(place+".certificates", entry.Certificates)
 	c.digests(place+".secrets", entry.Secrets)
 
-	caller := &Caller{name: entry.Name, certificate: len(entry.Certificates) > 0, held: map[permission]bool{}}
-	granted := map[string]string{}
+	caller := &Caller{name: entry.Name, certificate: len(entry.Certificates) > 0, held: map[holding][]string{}}
+	granted := map[string]map[string]string{}
 	for i, grant := range entry.Grants {
 		c.grant(fmt.Sprintf("%s.grants[%d]", place, i), entry, grant, caller, granted)
 	}
@@ -235,40 +249,43 @@ func (c *checker) digests(place string, values []string) {
 	}
 }
 
-func (c *checker) grant(place string, entry callerEntry, grant grant, caller *Caller, granted map[string]string) {
+func (c *checker) grant(place string, entry callerEntry, grant grant, caller *Caller, granted map[string]map[string]string) {
 	c.listed(place+".tenants", grant.Tenants)
 	for i, tenant := range grant.Tenants {
 		c.identity(fmt.Sprintf("%s.tenants[%d]", place, i), tenant)
 	}
-	c.listed(place+".methods", grant.Methods)
+	c.listed(place+".scopes", grant.Scopes)
 	target, found := c.targets[grant.Target]
 	if !found {
 		c.refuse(place+".target", "no target has this name")
 		return
 	}
-	c.methodsOf(place+".methods", target, grant.Methods)
-	for i, method := range grant.Methods {
-		at := fmt.Sprintf("%s.methods[%d]", place, i)
-		if len(entry.Certificates) == 0 && slices.Contains(target.CertificateOnly, method) {
-			c.refuse(at, "only a certificate caller may hold this method")
-		}
-		granted[method] = at
+	c.scopesOf(place+".scopes", target, grant.Scopes)
+	if granted[grant.Target] == nil {
+		granted[grant.Target] = map[string]string{}
 	}
-	caller.hold(grant.Target, target.Address, Grant{Tenants: grant.Tenants, Methods: grant.Methods})
+	for i, scope := range grant.Scopes {
+		at := fmt.Sprintf("%s.scopes[%d]", place, i)
+		if len(entry.Certificates) == 0 && slices.Contains(target.CertificateOnly, scope) {
+			c.refuse(at, "only a certificate caller may hold this scope")
+		}
+		granted[grant.Target][scope] = at
+	}
+	caller.hold(grant.Target, target.Address, Grant{Tenants: grant.Tenants, Scopes: grant.Scopes})
 }
 
-func (c *checker) keptApart(granted map[string]string) {
-	held := func(methods []string) (string, bool) {
-		for _, method := range methods {
-			if place, found := granted[method]; found {
+func (c *checker) keptApart(granted map[string]map[string]string) {
+	held := func(target string, scopes []string) (string, bool) {
+		for _, scope := range scopes {
+			if place, found := granted[target][scope]; found {
 				return place, true
 			}
 		}
 		return "", false
 	}
 	for _, mark := range c.separations {
-		one, holdsOne := held(mark.Methods)
-		other, holdsOther := held(mark.From)
+		one, holdsOne := held(mark.target, mark.Scopes)
+		other, holdsOther := held(mark.target, mark.From)
 		if holdsOne && holdsOther && one != other {
 			c.refuse(one+" and "+other, "no caller may hold both, by "+mark.place)
 		}

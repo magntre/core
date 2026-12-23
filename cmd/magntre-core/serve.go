@@ -10,6 +10,7 @@ import (
 	"github.com/magntre/core/internal/authn"
 	"github.com/magntre/core/internal/mint"
 	"github.com/magntre/core/internal/policy"
+	"github.com/magntre/core/internal/registry"
 	"github.com/magntre/core/internal/server"
 	"github.com/magntre/core/internal/serverfiles"
 )
@@ -36,7 +37,8 @@ func serve(ctx context.Context, path string, logs io.Writer, running process) er
 	if err != nil {
 		return err
 	}
-	minter, err := mint.New(loaded.Issuer(), files.Signer, time.Now)
+	targets := registry.New(loaded.Declarations())
+	minter, err := mint.New(loaded.Issuer(), files.Signer, targets, time.Now)
 	if err != nil {
 		return err
 	}
@@ -45,7 +47,7 @@ func serve(ctx context.Context, path string, logs io.Writer, running process) er
 		return err
 	}
 	settings := server.Settings{TLS: files.TLS, KeySet: files.KeySet, KeyIDs: files.KeyIDs, Expiries: files.Expiries, Drain: drain}
-	serving, err := server.New(settings, authenticator, minter, report)
+	serving, err := server.New(settings, authenticator, minter, targets, report)
 	if err != nil {
 		return err
 	}

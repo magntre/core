@@ -1,6 +1,10 @@
 package policy
 
-import "slices"
+import (
+	"slices"
+
+	"github.com/magntre/core/internal/registry"
+)
 
 type Server struct {
 	Listen        string   `json:"listen"`
@@ -11,10 +15,9 @@ type Server struct {
 	PublishedKeys []string `json:"publishedKeys"`
 }
 
-type permission struct {
+type holding struct {
 	target string
 	tenant string
-	method string
 }
 
 type Gap int
@@ -23,7 +26,6 @@ const (
 	Granted Gap = iota
 	TargetNotGranted
 	TenantNotGranted
-	MethodNotGranted
 )
 
 type Target struct {
@@ -34,14 +36,14 @@ type Target struct {
 
 type Grant struct {
 	Tenants []string
-	Methods []string
+	Scopes  []string
 }
 
 type Caller struct {
 	name        string
 	certificate bool
 	targets     []Target
-	held        map[permission]bool
+	held        map[holding][]string
 }
 
 func (c *Caller) Name() string {
@@ -57,7 +59,7 @@ func (c *Caller) Targets() []Target {
 	for i := range targets {
 		grants := slices.Clone(targets[i].Grants)
 		for j := range grants {
-			grants[j] = Grant{Tenants: slices.Clone(grants[j].Tenants), Methods: slices.Clone(grants[j].Methods)}
+			grants[j] = Grant{Tenants: slices.Clone(grants[j].Tenants), Scopes: slices.Clone(grants[j].Scopes)}
 		}
 		targets[i].Grants = grants
 	}
@@ -72,41 +74,24 @@ func (c *Caller) hold(target, address string, granted Grant) {
 	}
 	c.targets[i].Grants = append(c.targets[i].Grants, granted)
 	for _, tenant := range granted.Tenants {
-		for _, method := range granted.Methods {
-			c.held[permission{target, tenant, method}] = true
-		}
+		held := holding{target, tenant}
+		c.held[held] = append(c.held[held], granted.Scopes...)
 	}
 }
 
-func (c *Caller) Check(target, tenant string, methods []string) (Gap, int) {
-	if len(methods) == 0 {
-		return MethodNotGranted, 0
+func (c *Caller) Scopes(target, tenant string) ([]string, Gap) {
+	if scopes, found := c.held[holding{target, tenant}]; found {
+		return slices.Clone(scopes), Granted
 	}
-	for i, method := range methods {
-		if !c.held[permission{target, tenant, method}] {
-			return c.gap(target, tenant), i
-		}
+	if slices.ContainsFunc(c.targets, func(held Target) bool { return held.Name == target }) {
+		return nil, TenantNotGranted
 	}
-	return Granted, 0
-}
-
-func (c *Caller) gap(target, tenant string) Gap {
-	found := TargetNotGranted
-	for held := range c.held {
-		if held.target != target {
-			continue
-		}
-		if held.tenant == tenant {
-			return MethodNotGranted
-		}
-		found = TenantNotGranted
-	}
-	return found
+	return nil, TargetNotGranted
 }
 
 type Policy struct {
 	issuer       string
-	targets      int
+	targets      []registry.Target
 	callers      map[string]*Caller
 	certificates map[string]*Caller
 	secrets      map[string]*Caller
@@ -142,5 +127,14 @@ func (p *Policy) CallerOfSecret(digest string) (*Caller, bool) {
 }
 
 func (p *Policy) Size() (targets, callers int) {
-	return p.targets, len(p.callers)
+	return len(p.targets), len(p.callers)
+}
+
+func (p *Policy) Declarations() []registry.Target {
+	declared := slices.Clone(p.targets)
+	for i := range declared {
+		declared[i].Scopes = slices.Clone(declared[i].Scopes)
+		declared[i].Marked = slices.Clone(declared[i].Marked)
+	}
+	return declared
 }

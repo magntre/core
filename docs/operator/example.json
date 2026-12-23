@@ -12,21 +12,17 @@
     {
       "name": "records",
       "address": "records.internal:8443",
-      "methods": [
-        "/example.records.v1.RecordService/Get",
-        "/example.records.v1.RecordService/Put",
-        "/example.records.v1.RecordService/Delete"
-      ],
-      "certificateOnly": ["/example.records.v1.RecordService/Delete"],
-      "separate": [
-        {
-          "methods": ["/example.records.v1.RecordService/Delete"],
-          "from": ["/example.records.v1.RecordService/Put"]
-        }
-      ]
+      "registeredBy": "records-service",
+      "scopes": ["read", "write", "delete"],
+      "certificateOnly": ["delete"],
+      "separate": [{ "scopes": ["delete"], "from": ["write"] }]
     }
   ],
   "callers": [
+    {
+      "name": "records-service",
+      "certificates": ["CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC"]
+    },
     {
       "name": "cleaner",
       "certificates": ["AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"],
@@ -34,10 +30,7 @@
         {
           "target": "records",
           "tenants": ["tenant-a", "tenant-b"],
-          "methods": [
-            "/example.records.v1.RecordService/Get",
-            "/example.records.v1.RecordService/Delete"
-          ]
+          "scopes": ["read", "delete"]
         }
       ]
     },
@@ -48,7 +41,7 @@
         {
           "target": "records",
           "tenants": ["tenant-a"],
-          "methods": ["/example.records.v1.RecordService/Put"]
+          "scopes": ["write"]
         }
       ]
     }
