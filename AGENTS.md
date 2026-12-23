@@ -8,9 +8,9 @@ that the core minted. The core is not in the call path. Why it is a repository
 of its own is recorded in ADR 0024 of `magntre/ledger`, the first plugin.
 
 It does only: authenticate callers, decide which caller may call which service
-and methods for which tenant, mint tokens, publish the key set and a registry
-listing, and provide the conformance kit that checks a verifier. If a feature
-isn't in that list, it is a plugin.
+and methods for which tenant and which values it is held to there, mint tokens,
+publish the key set and a registry listing, and provide the conformance kit that
+checks a verifier. If a feature isn't in that list, it is a plugin.
 
 ## Hard rules
 
@@ -20,10 +20,10 @@ isn't in that list, it is a plugin.
 - Token-first, not in the call path. A forwarding proxy is never part of the
   core: if one is wanted it is a plugin that reads the registry listing.
 - A token is signed with one pinned asymmetric algorithm, names one audience
-  and one tenant, lists the allowed methods as full gRPC paths, and lives a few
-  minutes at most. The token specification and the conformance kit are the
-  contract with plugins in other languages. No breaking change to them without
-  an ADR.
+  and one tenant, lists the allowed methods as full gRPC paths, may hold the
+  caller to some values on them (ADR 0010), and lives a few minutes at most. The
+  token specification and the conformance kit are the contract with plugins in
+  other languages. No breaking change to them without an ADR.
 - Refuse by default. Nothing is allowed unless the operator's configuration
   grants it. A plugin never takes the tenant from a field of a request, and the
   core mints only for a tenant that the caller is granted.
@@ -31,9 +31,10 @@ isn't in that list, it is a plugin.
   lives in a file, never in an image, a repository or a database.
 - One instance and no database in v1: an operator configuration file, read at
   start and on `SIGHUP`, and a signing key file. The only state at runtime is
-  what was last read from the file and what targets register their scopes to
-  hold, in memory (ADR 0008, ADR 0009). The operator grants scopes; a target
-  decides which of its methods a scope of its own holds.
+  what was last read from the file and what targets register, in memory
+  (ADR 0008, ADR 0009, ADR 0010). The operator grants scopes and restricts
+  grants; a target decides which of its methods a scope of its own holds and
+  which of them enforce a restriction.
 - No names of other existing platforms or products in repository text.
   Standards such as RFC numbers are fine.
 
