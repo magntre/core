@@ -11,6 +11,7 @@ import (
 	platformv1 "github.com/magntre/core/gen/magntre/platform/v1"
 	"github.com/magntre/core/internal/authn"
 	"github.com/magntre/core/internal/mint"
+	"github.com/magntre/core/internal/registry"
 )
 
 type tokenService struct {
@@ -40,6 +41,8 @@ func (s *tokenService) refused(identity authn.Identity, asked mint.Request, err 
 	switch refusal.Reason {
 	case mint.ReasonTargetNotGranted, mint.ReasonTenantNotGranted, mint.ReasonMethodNotGranted:
 		return status.Error(codes.PermissionDenied, "not granted")
+	case mint.ReasonTargetNotRegistered:
+		return status.Error(codes.Unavailable, "the target has not registered")
 	case mint.ReasonTokenTooLarge:
 		return status.Error(codes.InvalidArgument, "the token would be too large")
 	default:
@@ -49,7 +52,8 @@ func (s *tokenService) refused(identity authn.Identity, asked mint.Request, err 
 
 type registryService struct {
 	platformv1.UnimplementedRegistryServiceServer
-	report *Reporter
+	registry Registry
+	report   *Reporter
 }
 
 func (s *registryService) List(ctx context.Context, _ *platformv1.ListRequest) (*platformv1.ListResponse, error) {
@@ -58,12 +62,40 @@ func (s *registryService) List(ctx context.Context, _ *platformv1.ListRequest) (
 	for _, target := range identity.Caller.Targets() {
 		listed := &platformv1.Target{Name: target.Name, Address: target.Address}
 		for _, grant := range target.Grants {
-			listed.Grants = append(listed.Grants, &platformv1.Grant{Tenants: grant.Tenants, Methods: grant.Methods})
+			methods := s.registry.Methods(target.Name, grant.Scopes)
+			listed.Grants = append(listed.Grants, &platformv1.Grant{Tenants: grant.Tenants, Methods: methods})
 		}
 		response.Targets = append(response.Targets, listed)
 	}
 	s.report.listed(identity, len(response.Targets))
 	return response, nil
+}
+
+func (s *registryService) Register(ctx context.Context, request *platformv1.RegisterRequest) (*platformv1.RegisterResponse, error) {
+	identity, _ := ctx.Value(identityKey{}).(authn.Identity)
+	var scopes []registry.Scope
+	for _, scope := range request.GetScopes() {
+		scopes = append(scopes, registry.Scope{Name: scope.GetName(), Methods: scope.GetMethods()})
+	}
+	registration, err := s.registry.Register(identity.Caller.Name(), request.GetTarget(), scopes)
+	if err != nil {
+		return nil, s.refused(identity, request.GetTarget(), err)
+	}
+	s.report.registered(identity, request.GetTarget(), registration)
+	return &platformv1.RegisterResponse{IgnoredScopes: registration.Ignored}, nil
+}
+
+func (s *registryService) refused(identity authn.Identity, target string, err error) error {
+	refusal, found := errors.AsType[*registry.Refusal](err)
+	if !found {
+		s.report.failedRegistration(identity, err)
+		return status.Error(codes.Internal, "internal error")
+	}
+	s.report.refusedRegistration(identity, target, refusal)
+	if refusal.Reason == registry.ReasonNotRegistrar {
+		return status.Error(codes.PermissionDenied, "not granted")
+	}
+	return status.Error(codes.InvalidArgument, refusal.Error())
 }
 
 type keyService struct {

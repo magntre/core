@@ -11,7 +11,7 @@ The API is gRPC, over the [TLS rules of the token specification](token.md#tls).
 | `/magntre.platform.v1.TokenService/Mint` | required | a token for one target |
 | `/magntre.platform.v1.KeyService/GetKeys` | none | the key set |
 | `/magntre.platform.v1.RegistryService/List` | required | what the caller may call |
-| `/magntre.platform.v1.RegistryService/Register` | required | what a target's scopes hold, not served yet |
+| `/magntre.platform.v1.RegistryService/Register` | required | what a target's scopes hold |
 
 ## Authentication
 
@@ -39,7 +39,7 @@ Until the core moves to a Go release that completes every handshake (ADR 0004),
 some TLS libraries send it no certificate. A certificate caller built on one is
 refused as a caller that presents no credential. Until then it can authenticate
 only with a secret, which the operator configures in place of its certificates:
-its tokens live at most 60 seconds, and it cannot hold a method marked for
+its tokens live at most 60 seconds, and it cannot hold a scope marked for
 certificate callers.
 
 ## Mint
@@ -57,6 +57,13 @@ name is taken from its authentication.
 method path is as the token specification says. A request that breaks a rule of
 this table is `INVALID_ARGUMENT`. A well formed target, tenant or method that
 is not granted, one that does not exist included, is `PERMISSION_DENIED`.
+
+A method is granted when a scope that the caller is granted, for that target and
+tenant, holds it, as the target [registered](#register) it. While the target has
+not registered since the core started, a caller that has a grant for that target
+and tenant gets `UNAVAILABLE` for any well formed methods, in place of
+`PERMISSION_DENIED`, with a status message that says so, and retries as after
+any `UNAVAILABLE` ([Refusals](#refusals)).
 
 The token lists exactly the methods asked for, repeats included. All of them
 are granted or the request is refused: the core never returns a token with
@@ -88,14 +95,18 @@ its `methods`, which are full gRPC method paths, for each of its `tenants`.
 Grants add up, but a method is granted for a tenant only where one grant lists
 both.
 
+The methods are those that the grant's scopes hold, as the target registered
+them. A grant is listed with no method when its scopes hold none, and while the
+target has not registered since the core started.
+
 Grants may overlap and repeat. The order of targets, grants, tenants and
 methods means nothing. A caller without a grant gets an answer with no target.
 
-The answer changes only when the core restarts, or, once it serves
-[`Register`](#register), when a target registers, and the core does not say that
-it did. A caller that keeps the answer SHOULD ask again after
-`PERMISSION_DENIED` from `Mint` and when it cannot connect to a target, waiting
-between asks as after `UNAVAILABLE` ([Refusals](#refusals)).
+The answer changes when the core restarts and when a target registers, and the
+core does not say that it did. A caller that keeps the answer SHOULD ask again
+after `PERMISSION_DENIED` from `Mint`, when it cannot connect to a target and
+while a grant that it needs lists no method, waiting between asks as after
+`UNAVAILABLE` ([Refusals](#refusals)).
 
 One `Mint` takes at most 16 methods, so a caller that is granted more asks for
 those it needs. The answer grows with the caller's grants: a caller with very
@@ -103,10 +114,6 @@ many may have to raise the limit of its library on a received message, which is
 often 4 MiB.
 
 ## Register
-
-The core does not serve `Register` yet and answers `UNIMPLEMENTED`. Until it
-does, the configuration names the methods of each grant. What follows holds from
-then on.
 
 The configuration names the scopes that each target may have, the callers that
 are granted them, and the one caller that may register the target. A target says
@@ -138,7 +145,8 @@ name that the configuration does not list for the target is ignored and named in
 A request is `INVALID_ARGUMENT` when it names a scope twice, holds a malformed
 name or method path, or puts a method of a marked scope into another scope too.
 Scopes that are ignored are checked like the others. The status message says
-what is wrong and names the scope, and what the target registered before stays.
+what is wrong and names the scope, or gives its place in the request when the
+name is malformed, and what the target registered before stays.
 
 After `UNAVAILABLE`, `DEADLINE_EXCEEDED` or `INTERNAL` a target retries as
 [Refusals](#refusals) says. Any other refusal is repeated until the request or
@@ -151,17 +159,6 @@ random amount of up to 5 seconds, so that a restarted core learns it. All
 instances of a target MUST register the same scopes and methods. While they
 differ, as during a rolling upgrade, the last registration holds.
 
-With registrations:
-
-- `Mint` grants a method when a scope that the caller is granted, for that
-  target and tenant, holds it.
-- While the target has not registered since the core started, `Mint` answers a
-  caller that has a grant for that target and tenant with `UNAVAILABLE`, and the
-  caller retries as after any `UNAVAILABLE` ([Refusals](#refusals)). The status
-  message says that the target has not registered.
-- `List` gives the methods as registered. A grant whose scopes hold nothing is
-  listed with no method.
-
 ## Refusals
 
 | gRPC status | Meaning |
@@ -171,13 +168,13 @@ With registrations:
 | `INVALID_ARGUMENT` | the request is malformed, or its token would be too large |
 | `RESOURCE_EXHAUSTED` | the request is larger than the core accepts |
 | `INTERNAL` | the core failed, and logs why |
-| `UNAVAILABLE` | the core cannot be reached or is stopping, or, once it serves `Register`, the target of a `Mint` has not registered |
+| `UNAVAILABLE` | the core cannot be reached or is stopping, or the target of a `Mint` has not registered |
 
 The core does not say which part of a request was not granted. After
 `PERMISSION_DENIED` from `Mint` a caller MAY call `List` to see what it is
 granted. Asking `Mint` for the same again helps only after the configuration has
-changed, which takes a restart of the core, or, once it serves `Register`, after
-the target has registered again.
+changed, which takes a restart of the core, or after the target has registered
+something else.
 
 After `UNAVAILABLE`, `DEADLINE_EXCEEDED` or `INTERNAL` a caller MAY retry after
 at least 1 and at most 30 seconds, waiting longer after each failure, by a

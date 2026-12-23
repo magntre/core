@@ -8,6 +8,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json/v2"
+	"errors"
 	"io"
 	"log/slog"
 	"maps"
@@ -35,6 +36,7 @@ import (
 	"github.com/magntre/core/internal/certtest"
 	"github.com/magntre/core/internal/mint"
 	"github.com/magntre/core/internal/policy"
+	"github.com/magntre/core/internal/registry"
 	"github.com/magntre/core/internal/syntax"
 	"github.com/magntre/core/tlsprofile"
 	"github.com/magntre/core/token"
@@ -79,26 +81,30 @@ type harness struct {
 	secret             string
 	listener           *bufconn.Listener
 	serving            *Server
+	targets            *registry.Registry
 	logs               buffer
 	stop               func() error
 }
 
-func authenticatorAndMinter(t *testing.T, thumbprint, digest string) (*authn.Authenticator, *mint.Minter, *mldsa.PublicKey) {
+func parts(t *testing.T, thumbprint, digest string) (*authn.Authenticator, *mint.Minter, *registry.Registry, *mldsa.PublicKey) {
 	t.Helper()
-	grant := func(target, tenant, method string) map[string]any {
-		return map[string]any{"target": target, "tenants": []string{tenant}, "methods": []string{method}}
+	grant := func(target, tenant, scope string) map[string]any {
+		return map[string]any{"target": target, "tenants": []string{tenant}, "scopes": []string{scope}}
 	}
-	shared := grant("records", "tenant-a", granted)
+	declare := func(name, address, registrar string) map[string]any {
+		return map[string]any{"name": name, "address": address, "registeredBy": registrar, "scopes": []string{"reading", "removing"}}
+	}
+	shared := grant("records", "tenant-a", "reading")
 	configuration, err := json.Marshal(map[string]any{
 		"issuer": "core.example",
 		"targets": []any{
-			map[string]any{"name": "records", "address": "records.internal:8443", "methods": []string{granted, other}},
-			map[string]any{"name": "archive", "address": "[::1]:443", "methods": []string{granted}},
-			map[string]any{"name": "vault", "address": "vault.internal:8443", "methods": []string{granted}},
+			declare("records", "records.internal:8443", "binder"),
+			declare("archive", "[::1]:443", "importer"),
+			declare("vault", "vault.internal:8443", "importer"),
 		},
 		"callers": []any{
-			map[string]any{"name": "binder", "certificates": []string{thumbprint}, "grants": []any{shared, grant("records", "tenant-b", other)}},
-			map[string]any{"name": "importer", "secrets": []string{digest}, "grants": []any{shared, grant("archive", "tenant-c", granted)}},
+			map[string]any{"name": "binder", "certificates": []string{thumbprint}, "grants": []any{shared, grant("records", "tenant-b", "removing")}},
+			map[string]any{"name": "importer", "secrets": []string{digest}, "grants": []any{shared, grant("archive", "tenant-c", "reading")}},
 		},
 	})
 	if err != nil {
@@ -121,14 +127,27 @@ func authenticatorAndMinter(t *testing.T, thumbprint, digest string) (*authn.Aut
 	if err != nil {
 		t.Fatal(err)
 	}
-	minter, err := mint.New(loaded.Issuer(), signer, time.Now)
+	targets := registry.New(loaded.Declarations())
+	minter, err := mint.New(loaded.Issuer(), signer, targets, time.Now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return authenticator, minter, signingKey.Public().(*mldsa.PublicKey)
+	return authenticator, minter, targets, signingKey.Public().(*mldsa.PublicKey)
 }
 
 func start(t *testing.T) *harness {
+	t.Helper()
+	h := startUnregistered(t)
+	for target, registrar := range map[string]string{"records": "binder", "archive": "importer"} {
+		scopes := []registry.Scope{{Name: "reading", Methods: []string{granted}}, {Name: "removing", Methods: []string{other}}}
+		if _, err := h.targets.Register(registrar, target, scopes); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return h
+}
+
+func startUnregistered(t *testing.T) *harness {
 	t.Helper()
 	serverRoot := certtest.Root(t, certtest.Key(t, mldsa.MLDSA87()))
 	callerRoot := certtest.Root(t, certtest.Key(t, mldsa.MLDSA87()))
@@ -145,7 +164,7 @@ func start(t *testing.T) *harness {
 	if err != nil {
 		t.Fatal(err)
 	}
-	authenticator, minter, public := authenticatorAndMinter(t, certs.Thumbprint(h.caller.Certificate), digest)
+	authenticator, minter, targets, public := parts(t, certs.Thumbprint(h.caller.Certificate), digest)
 	set, err := token.EncodeKeySet(public)
 	if err != nil {
 		t.Fatal(err)
@@ -159,11 +178,11 @@ func start(t *testing.T) *harness {
 		t.Fatal(err)
 	}
 	settings := Settings{TLS: config, KeySet: set, KeyIDs: []string{token.KeyID(public)}, Drain: 50 * time.Millisecond}
-	serving, err := New(settings, authenticator, minter, report)
+	serving, err := New(settings, authenticator, minter, targets, report)
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.serving = serving
+	h.serving, h.targets = serving, targets
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- serving.Serve(ctx, h.listener) }()
@@ -374,6 +393,114 @@ func TestEachCallerIsListedItsOwnGrants(t *testing.T) {
 	}
 }
 
+func TestATargetRegistersWhatItsScopesHold(t *testing.T) {
+	h := startUnregistered(t)
+	bound, unbound := h.dial(t, h.clientTLS(true)), h.dial(t, h.clientTLS(false))
+	registrar, importer := platformv1.NewRegistryServiceClient(bound), platformv1.NewRegistryServiceClient(unbound)
+	scope := func(name string, methods ...string) *platformv1.Scope {
+		return &platformv1.Scope{Name: name, Methods: methods}
+	}
+	register := func(target string, scopes ...*platformv1.Scope) (*platformv1.RegisterResponse, error) {
+		return registrar.Register(t.Context(), &platformv1.RegisterRequest{Target: target, Scopes: scopes})
+	}
+	mint := func(tenant string) error {
+		request := asked()
+		request.Tenant = tenant
+		_, err := platformv1.NewTokenServiceClient(unbound).Mint(h.withSecret(t), request)
+		return err
+	}
+
+	if err := mint("tenant-a"); status.Code(err) != codes.Unavailable || status.Convert(err).Message() != "the target has not registered" {
+		t.Errorf("before the target registered: %v", err)
+	}
+	if err := mint("tenant-b"); status.Code(err) != codes.PermissionDenied {
+		t.Errorf("a tenant not granted, before the target registered: %v", err)
+	}
+	listed, err := importer.List(h.withSecret(t), &platformv1.ListRequest{})
+	if err != nil || len(listed.GetTargets()) != 2 || len(listed.GetTargets()[0].GetGrants()[0].GetMethods()) != 0 {
+		t.Errorf("before the target registered it lists %v, %v", listed, err)
+	}
+
+	for _, target := range []string{"records", "nowhere"} {
+		request := &platformv1.RegisterRequest{Target: target, Scopes: []*platformv1.Scope{scope("reading", granted)}}
+		if _, err := importer.Register(h.withSecret(t), request); status.Code(err) != codes.PermissionDenied {
+			t.Errorf("%s registered by another caller: %v", target, err)
+		}
+	}
+	if err := mint("tenant-a"); status.Code(err) != codes.Unavailable {
+		t.Errorf("after refused registrations: %v", err)
+	}
+
+	answer, err := register("records", scope("reading", granted), scope("later", other))
+	if err != nil || !proto.Equal(answer, &platformv1.RegisterResponse{IgnoredScopes: []string{"later"}}) {
+		t.Fatalf("Register = %v, %v", answer, err)
+	}
+	if err := mint("tenant-a"); err != nil {
+		t.Errorf("after the target registered: %v", err)
+	}
+
+	_, err = register("records", scope("reading", other), scope("reading", other))
+	if status.Code(err) != codes.InvalidArgument || status.Convert(err).Message() != "SCOPE_NAMED_TWICE, scope reading" {
+		t.Errorf("a scope named twice: %v", err)
+	}
+	if err := mint("tenant-a"); err != nil {
+		t.Errorf("after a refused registration: %v", err)
+	}
+
+	if _, err := register("records", scope("reading", other)); err != nil {
+		t.Fatal(err)
+	}
+	if err := mint("tenant-a"); status.Code(err) != codes.PermissionDenied {
+		t.Errorf("a method the scope no longer holds: %v", err)
+	}
+	if err := h.stop(); err != nil {
+		t.Fatal(err)
+	}
+
+	logs := h.logs.String()
+	for _, want := range []string{
+		`"reason":"TARGET_NOT_REGISTERED","target":"records","tenant":"tenant-a"`,
+		`"msg":"registration refused","caller":"importer","reason":"NOT_REGISTRAR","target":"records"`,
+		`"msg":"registration refused","caller":"binder","reason":"SCOPE_NAMED_TWICE, scope reading","target":"records"`,
+		`"msg":"target registered","caller":"binder","target":"records"`,
+		`"msg":"scopes ignored","caller":"binder","target":"records","scopes":["later"]`,
+		`"msg":"scope changed","caller":"binder","target":"records","scope":"reading","added":["` + other + `"],"removed":["` + granted + `"]`,
+	} {
+		if !strings.Contains(logs, want) {
+			t.Errorf("no %s in %s", want, logs)
+		}
+	}
+}
+
+type broken struct{ Registry }
+
+func (broken) Register(string, string, []registry.Scope) (registry.Registration, error) {
+	return registry.Registration{}, errors.New("the registry is broken")
+}
+
+func TestAFailedRegistrationIsLogged(t *testing.T) {
+	var logs buffer
+	report, err := NewReporter(slog.New(slog.NewJSONHandler(&logs, nil)), time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	authenticator, _, _, _ := parts(t, strings.Repeat("A", 64), syntax.SHA384([]byte(strings.Repeat("A", 43))))
+	identity, err := authenticator.Authenticate(tls.ConnectionState{HandshakeComplete: true}, []string{"Secret " + strings.Repeat("A", 43)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := &registryService{registry: broken{}, report: report}
+
+	_, err = service.Register(context.WithValue(t.Context(), identityKey{}, identity), &platformv1.RegisterRequest{Target: "records"})
+
+	if status.Code(err) != codes.Internal || status.Convert(err).Message() != "internal error" {
+		t.Error(err)
+	}
+	if !strings.Contains(logs.String(), `"msg":"registration failed","caller":"importer","error":"the registry is broken"`) {
+		t.Error(logs.String())
+	}
+}
+
 func TestOnlyGetKeysIsServedWithoutACredential(t *testing.T) {
 	h := start(t)
 	connection := h.dial(t, h.clientTLS(false))
@@ -395,7 +522,7 @@ func TestOnlyGetKeysIsServedWithoutACredential(t *testing.T) {
 			methods++
 		}
 	}
-	if methods < 3 {
+	if methods < 4 {
 		t.Errorf("%d methods are served", methods)
 	}
 }
@@ -443,8 +570,8 @@ func TestStoppedBeforeServing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	authenticator, minter, _ := authenticatorAndMinter(t, strings.Repeat("A", 64), strings.Repeat("B", 64))
-	serving, err := New(Settings{TLS: &tls.Config{}, KeySet: []byte("{}"), KeyIDs: []string{"one"}, Drain: time.Second}, authenticator, minter, report)
+	authenticator, minter, targets, _ := parts(t, strings.Repeat("A", 64), strings.Repeat("B", 64))
+	serving, err := New(Settings{TLS: &tls.Config{}, KeySet: []byte("{}"), KeyIDs: []string{"one"}, Drain: time.Second}, authenticator, minter, targets, report)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -461,25 +588,26 @@ func TestNewRefuses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	authenticator, minter, _ := authenticatorAndMinter(t, strings.Repeat("A", 64), strings.Repeat("B", 64))
+	authenticator, minter, targets, _ := parts(t, strings.Repeat("A", 64), strings.Repeat("B", 64))
 	complete := Settings{TLS: &tls.Config{}, KeySet: []byte("{}"), KeyIDs: []string{"one"}, Drain: time.Second}
 
 	for name, build := range map[string]func() (*Server, error){
 		"no TLS": func() (*Server, error) {
-			return New(Settings{KeySet: complete.KeySet, KeyIDs: complete.KeyIDs, Drain: complete.Drain}, authenticator, minter, report)
+			return New(Settings{KeySet: complete.KeySet, KeyIDs: complete.KeyIDs, Drain: complete.Drain}, authenticator, minter, targets, report)
 		},
 		"no key set": func() (*Server, error) {
-			return New(Settings{TLS: complete.TLS, KeyIDs: complete.KeyIDs, Drain: complete.Drain}, authenticator, minter, report)
+			return New(Settings{TLS: complete.TLS, KeyIDs: complete.KeyIDs, Drain: complete.Drain}, authenticator, minter, targets, report)
 		},
 		"no key id": func() (*Server, error) {
-			return New(Settings{TLS: complete.TLS, KeySet: complete.KeySet, Drain: complete.Drain}, authenticator, minter, report)
+			return New(Settings{TLS: complete.TLS, KeySet: complete.KeySet, Drain: complete.Drain}, authenticator, minter, targets, report)
 		},
 		"no drain time": func() (*Server, error) {
-			return New(Settings{TLS: complete.TLS, KeySet: complete.KeySet, KeyIDs: complete.KeyIDs}, authenticator, minter, report)
+			return New(Settings{TLS: complete.TLS, KeySet: complete.KeySet, KeyIDs: complete.KeyIDs}, authenticator, minter, targets, report)
 		},
-		"no authenticator": func() (*Server, error) { return New(complete, nil, minter, report) },
-		"no minter":        func() (*Server, error) { return New(complete, authenticator, nil, report) },
-		"no reporter":      func() (*Server, error) { return New(complete, authenticator, minter, nil) },
+		"no authenticator": func() (*Server, error) { return New(complete, nil, minter, targets, report) },
+		"no minter":        func() (*Server, error) { return New(complete, authenticator, nil, targets, report) },
+		"no registry":      func() (*Server, error) { return New(complete, authenticator, minter, nil, report) },
+		"no reporter":      func() (*Server, error) { return New(complete, authenticator, minter, targets, nil) },
 	} {
 		if serving, err := build(); serving != nil || err == nil {
 			t.Errorf("%s: accepted", name)

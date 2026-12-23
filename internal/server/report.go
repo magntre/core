@@ -13,7 +13,9 @@ import (
 
 	"github.com/magntre/core/internal/authn"
 	"github.com/magntre/core/internal/mint"
+	"github.com/magntre/core/internal/registry"
 	"github.com/magntre/core/internal/serverfiles"
+	"github.com/magntre/core/internal/syntax"
 )
 
 const (
@@ -83,7 +85,7 @@ func (r *Reporter) refusedMint(identity authn.Identity, asked mint.Request, refu
 	switch refusal.Reason {
 	case mint.ReasonTenantNotGranted:
 		attributes = append(attributes, slog.String("target", asked.Target))
-	case mint.ReasonMethodNotGranted, mint.ReasonTokenTooLarge:
+	case mint.ReasonMethodNotGranted, mint.ReasonTokenTooLarge, mint.ReasonTargetNotRegistered:
 		attributes = append(attributes, slog.String("target", asked.Target), slog.String("tenant", asked.Tenant))
 	}
 	r.write(slog.LevelWarn, "mint refused", attributes...)
@@ -99,6 +101,39 @@ func (r *Reporter) listed(identity authn.Identity, targets int) {
 	r.write(slog.LevelInfo, "registry listed",
 		slog.String("caller", identity.Caller.Name()),
 		slog.Int("targets", targets))
+}
+
+func (r *Reporter) registered(identity authn.Identity, target string, registration registry.Registration) {
+	caller, named := slog.String("caller", identity.Caller.Name()), slog.String("target", target)
+	if registration.First {
+		r.write(slog.LevelInfo, "target registered", caller, named)
+	}
+	for _, change := range registration.Changes {
+		r.write(slog.LevelInfo, "scope changed", caller, named,
+			slog.String("scope", change.Scope),
+			slog.Any("added", change.Added),
+			slog.Any("removed", change.Removed))
+	}
+	if len(registration.Ignored) > 0 {
+		r.write(slog.LevelWarn, "scopes ignored", caller, named, slog.Any("scopes", registration.Ignored))
+	}
+}
+
+func (r *Reporter) refusedRegistration(identity authn.Identity, target string, refusal *registry.Refusal) {
+	attributes := []slog.Attr{
+		slog.String("caller", identity.Caller.Name()),
+		slog.String("reason", refusal.Error()),
+	}
+	if syntax.IsIdentity(target) {
+		attributes = append(attributes, slog.String("target", target))
+	}
+	r.write(slog.LevelWarn, "registration refused", attributes...)
+}
+
+func (r *Reporter) failedRegistration(identity authn.Identity, err error) {
+	r.write(slog.LevelError, "registration failed",
+		slog.String("caller", identity.Caller.Name()),
+		slog.String("error", err.Error()))
 }
 
 func (r *Reporter) refusedCredential(from net.Addr, err error) {

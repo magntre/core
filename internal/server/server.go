@@ -16,6 +16,7 @@ import (
 	platformv1 "github.com/magntre/core/gen/magntre/platform/v1"
 	"github.com/magntre/core/internal/authn"
 	"github.com/magntre/core/internal/mint"
+	"github.com/magntre/core/internal/registry"
 	"github.com/magntre/core/internal/serverfiles"
 )
 
@@ -39,6 +40,11 @@ type Minter interface {
 	Mint(identity authn.Identity, request mint.Request) (mint.Minted, error)
 }
 
+type Registry interface {
+	Register(caller, target string, scopes []registry.Scope) (registry.Registration, error)
+	Methods(target string, scopes []string) []string
+}
+
 type Settings struct {
 	TLS      *tls.Config
 	KeySet   []byte
@@ -55,12 +61,12 @@ type Server struct {
 	drain    time.Duration
 }
 
-func New(settings Settings, authenticator Authenticator, minter Minter, report *Reporter) (*Server, error) {
+func New(settings Settings, authenticator Authenticator, minter Minter, targets Registry, report *Reporter) (*Server, error) {
 	if settings.TLS == nil || len(settings.KeySet) == 0 || len(settings.KeyIDs) == 0 || settings.Drain <= 0 {
 		return nil, errors.New("server: a server needs TLS settings, a key set, its key ids and a drain time")
 	}
-	if authenticator == nil || minter == nil || report == nil {
-		return nil, errors.New("server: a server needs an authenticator, a minter and a reporter")
+	if authenticator == nil || minter == nil || targets == nil || report == nil {
+		return nil, errors.New("server: a server needs an authenticator, a minter, a registry and a reporter")
 	}
 	gate := &gate{authenticator: authenticator, report: report}
 	served := grpc.NewServer(
@@ -79,7 +85,7 @@ func New(settings Settings, authenticator Authenticator, minter Minter, report *
 	)
 	platformv1.RegisterTokenServiceServer(served, &tokenService{minter: minter, report: report})
 	platformv1.RegisterKeyServiceServer(served, &keyService{set: string(settings.KeySet)})
-	platformv1.RegisterRegistryServiceServer(served, &registryService{report: report})
+	platformv1.RegisterRegistryServiceServer(served, &registryService{registry: targets, report: report})
 	return &Server{
 		grpc:     served,
 		report:   report,

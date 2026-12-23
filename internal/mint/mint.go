@@ -7,12 +7,17 @@ import (
 
 	"github.com/magntre/core/internal/authn"
 	"github.com/magntre/core/internal/policy"
+	"github.com/magntre/core/internal/registry"
 	"github.com/magntre/core/internal/syntax"
 	"github.com/magntre/core/token"
 )
 
 type Signer interface {
 	Sign(token.Claims) (token.Token, string, error)
+}
+
+type Registry interface {
+	Check(target string, scopes, methods []string) (registry.Answer, int)
 }
 
 type Request struct {
@@ -28,19 +33,20 @@ type Minted struct {
 }
 
 type Minter struct {
-	issuer string
-	signer Signer
-	now    func() time.Time
+	issuer   string
+	signer   Signer
+	registry Registry
+	now      func() time.Time
 }
 
-func New(issuer string, signer Signer, now func() time.Time) (*Minter, error) {
+func New(issuer string, signer Signer, registry Registry, now func() time.Time) (*Minter, error) {
 	if !syntax.IsIdentity(issuer) {
 		return nil, errors.New("mint: the issuer must be a name a token can hold")
 	}
-	if signer == nil || now == nil {
-		return nil, errors.New("mint: a minter needs a signer and a clock")
+	if signer == nil || registry == nil || now == nil {
+		return nil, errors.New("mint: a minter needs a signer, a registry and a clock")
 	}
-	return &Minter{issuer: issuer, signer: signer, now: now}, nil
+	return &Minter{issuer: issuer, signer: signer, registry: registry, now: now}, nil
 }
 
 func (m *Minter) Mint(identity authn.Identity, request Request) (Minted, error) {
@@ -51,7 +57,7 @@ func (m *Minter) Mint(identity authn.Identity, request Request) (Minted, error) 
 	if err := checkForm(request); err != nil {
 		return Minted{}, err
 	}
-	if err := checkGrant(identity.Caller, request); err != nil {
+	if err := m.checkGrant(identity.Caller, request); err != nil {
 		return Minted{}, err
 	}
 	issued := m.now().Unix()
@@ -93,15 +99,19 @@ func checkForm(request Request) error {
 	return nil
 }
 
-func checkGrant(caller *policy.Caller, request Request) error {
-	gap, position := caller.Check(request.Target, request.Tenant, request.Methods)
+func (m *Minter) checkGrant(caller *policy.Caller, request Request) error {
+	scopes, gap := caller.Scopes(request.Target, request.Tenant)
 	switch gap {
-	case policy.Granted:
-		return nil
 	case policy.TargetNotGranted:
 		return refuse(ReasonTargetNotGranted)
 	case policy.TenantNotGranted:
 		return refuse(ReasonTenantNotGranted)
+	}
+	switch answer, position := m.registry.Check(request.Target, scopes, request.Methods); answer {
+	case registry.Held:
+		return nil
+	case registry.Unregistered:
+		return refuse(ReasonTargetNotRegistered)
 	default:
 		return &Refusal{Reason: ReasonMethodNotGranted, Position: position}
 	}

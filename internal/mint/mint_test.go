@@ -18,6 +18,7 @@ import (
 	"github.com/magntre/core/internal/authn"
 	"github.com/magntre/core/internal/mint"
 	"github.com/magntre/core/internal/policy"
+	"github.com/magntre/core/internal/registry"
 	"github.com/magntre/core/internal/syntax"
 	"github.com/magntre/core/token"
 )
@@ -60,19 +61,19 @@ func (r *recorder) Sign(claims token.Claims) (token.Token, string, error) {
 	return token.Token{}, "an-id", r.err
 }
 
-func identity(t *testing.T, name string) authn.Identity {
+func configuration(t *testing.T) *policy.Policy {
 	t.Helper()
 	file, err := json.Marshal(map[string]any{
 		"issuer": issuer,
 		"targets": []any{
-			map[string]any{"name": "records", "address": "records.internal:8443", "methods": []string{get, put, list}},
+			map[string]any{"name": "records", "address": "records.internal:8443", "registeredBy": "bound", "scopes": []string{"read", "write"}},
 		},
 		"callers": []any{
 			map[string]any{"name": "bound", "certificates": []string{thumbprint}, "grants": []any{
-				map[string]any{"target": "records", "tenants": []string{"tenant-a", "tenant-b"}, "methods": []string{get, put}},
+				map[string]any{"target": "records", "tenants": []string{"tenant-a", "tenant-b"}, "scopes": []string{"read", "write"}},
 			}},
 			map[string]any{"name": "unbound", "secrets": []string{syntax.SHA384([]byte("secret"))}, "grants": []any{
-				map[string]any{"target": "records", "tenants": []string{"tenant-a"}, "methods": []string{get}},
+				map[string]any{"target": "records", "tenants": []string{"tenant-a"}, "scopes": []string{"read"}},
 			}},
 		},
 	})
@@ -83,7 +84,12 @@ func identity(t *testing.T, name string) authn.Identity {
 	if err != nil {
 		t.Fatal(err)
 	}
-	caller, found := parsed.Caller(name)
+	return parsed
+}
+
+func identity(t *testing.T, name string) authn.Identity {
+	t.Helper()
+	caller, found := configuration(t).Caller(name)
 	if !found {
 		t.Fatalf("no caller %s", name)
 	}
@@ -93,9 +99,19 @@ func identity(t *testing.T, name string) authn.Identity {
 	return authn.Identity{Caller: caller}
 }
 
+func registered(t *testing.T) *registry.Registry {
+	t.Helper()
+	targets := registry.New(configuration(t).Declarations())
+	scopes := []registry.Scope{{Name: "read", Methods: []string{get}}, {Name: "write", Methods: []string{put}}}
+	if _, err := targets.Register("bound", "records", scopes); err != nil {
+		t.Fatal(err)
+	}
+	return targets
+}
+
 func minter(t *testing.T, signer mint.Signer) *mint.Minter {
 	t.Helper()
-	made, err := mint.New(issuer, signer, clock)
+	made, err := mint.New(issuer, signer, registered(t), clock)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -199,6 +215,38 @@ func TestRefuses(t *testing.T) {
 	}
 }
 
+func TestMintsMethodsOfSeveralScopes(t *testing.T) {
+	asked := request()
+	asked.Methods = []string{put, get}
+
+	if _, err := minter(t, &recorder{}).Mint(identity(t, "bound"), asked); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestOnlyAGrantedCallerLearnsThatATargetHasNotRegistered(t *testing.T) {
+	signer := &recorder{}
+	made, err := mint.New(issuer, signer, registry.New(configuration(t).Declarations()), clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for want, change := range map[mint.Reason]func(*mint.Request){
+		mint.ReasonTargetNotRegistered: func(*mint.Request) {},
+		mint.ReasonTargetNotGranted:    func(r *mint.Request) { r.Target = "archive" },
+		mint.ReasonTenantNotGranted:    func(r *mint.Request) { r.Tenant = "tenant-b" },
+	} {
+		asked := request()
+		change(&asked)
+		_, err := made.Mint(identity(t, "unbound"), asked)
+		if refusal, refused := errors.AsType[*mint.Refusal](err); !refused || refusal.Reason != want {
+			t.Errorf("got %v, want %s", err, want)
+		}
+	}
+	if len(signer.signed) != 0 {
+		t.Error("something was signed")
+	}
+}
+
 func TestARefusalHoldsNothingOfTheRequest(t *testing.T) {
 	const marker = "marker-of-a-secret"
 	for name, change := range map[string]func(*mint.Request){
@@ -262,9 +310,10 @@ func TestReportsTheSigner(t *testing.T) {
 
 func TestNewRefuses(t *testing.T) {
 	for name, build := range map[string]func() (*mint.Minter, error){
-		"no issuer": func() (*mint.Minter, error) { return mint.New("", &recorder{}, clock) },
-		"no signer": func() (*mint.Minter, error) { return mint.New(issuer, nil, clock) },
-		"no clock":  func() (*mint.Minter, error) { return mint.New(issuer, &recorder{}, nil) },
+		"no issuer":   func() (*mint.Minter, error) { return mint.New("", &recorder{}, registered(t), clock) },
+		"no signer":   func() (*mint.Minter, error) { return mint.New(issuer, nil, registered(t), clock) },
+		"no registry": func() (*mint.Minter, error) { return mint.New(issuer, &recorder{}, nil, clock) },
+		"no clock":    func() (*mint.Minter, error) { return mint.New(issuer, &recorder{}, registered(t), nil) },
 	} {
 		if _, err := build(); err == nil {
 			t.Errorf("%s: accepted", name)
