@@ -165,7 +165,22 @@ carry, or in Go's FIPS 140-3 mode
 
 On `SIGHUP` the core reads the configuration file again and applies its callers,
 grants and targets without stopping
-([ADR 0009](../architecture/adr/0009-the-configuration-is-read-again-on-a-signal.md)):
+([ADR 0009](../architecture/adr/0009-the-configuration-is-read-again-on-a-signal.md)).
+One command sends it, and in a container so does the second line:
+
+    magntre-core reload [file]
+    docker exec <container> /magntre-core reload
+
+`reload` looks for a running core: a process of the user that runs the command,
+which runs this same program with `serve`. So run it as the user that runs the
+core. It needs a file only to choose between several cores. It reads the file
+that the core serves as a reload does, sends nothing if that is refused, and
+prints the process id and the SHA-384 of the file. It exits with 0 when the
+signal was sent, which does not mean that the core applied the file, and with 1
+when nothing was sent.
+
+It works on Linux, and does not find a core whose program was replaced since it
+started. The signal can then be sent in another way:
 
     kill -HUP <process id>
     docker kill --signal=HUP <container>
@@ -176,10 +191,11 @@ and why. Both give the SHA-384 of the file that was read, which
 `openssl dgst -sha384 <file>` prints for yours: if the two differ, the core read
 something else. A file that the core could not read has none.
 
-Run `check` first. A reload also refuses a file that changes `issuer` or anything
-in `server`, which `check` cannot see, because it does not compare with what
-runs. Those changes take a restart, and so does a replaced certificate or key
-file, which a reload does not read.
+Run `check` first after changing a certificate or key file or `server`, because
+neither a reload nor `reload` reads the files that `server` names. A reload also
+refuses a file that changes `issuer` or anything in `server`, which neither
+command can see, because they do not compare with what runs. Those changes take a
+restart, and so does a replaced certificate or key file.
 
 A credential that you remove is refused from the next request, on open
 connections too. Tokens already got with it work until they expire. Withdraw a
@@ -228,6 +244,7 @@ The other commands run through the image too:
 
     magntre-core serve <file>
     magntre-core check <file>
+    magntre-core reload [file]
     magntre-core thumbprint < certificate.pem
     magntre-core secret-digest < secret
 

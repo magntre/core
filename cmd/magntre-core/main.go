@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	usage         = "usage: magntre-core serve <file>\n       magntre-core check <file>\n       magntre-core thumbprint < certificate.pem\n       magntre-core secret-digest < secret"
+	usage         = "usage: magntre-core serve <file>\n       magntre-core check <file>\n       magntre-core reload [file]\n       magntre-core thumbprint < certificate.pem\n       magntre-core secret-digest < secret"
 	maxInputBytes = 64 << 10
 )
 
@@ -37,6 +37,10 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		command = func() (string, error) { return "", serve(ctx, args[1], stderr, running) }
 	case len(args) == 2 && args[0] == "check":
 		command = func() (string, error) { return check(args[1], running) }
+	case len(args) == 1 && args[0] == "reload":
+		command = func() (string, error) { return askToReload("", running) }
+	case len(args) == 2 && args[0] == "reload":
+		command = func() (string, error) { return askToReload(args[1], running) }
 	case len(args) == 1 && args[0] == "thumbprint":
 		command = func() (string, error) { return thumbprint(stdin) }
 	case len(args) == 1 && args[0] == "secret-digest":

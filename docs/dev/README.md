@@ -61,8 +61,9 @@ last stage holds the binary and the license and nothing from another image.
     sh scripts/image.sh
 
 builds it, runs it with keys made for the run, completes one TLS handshake with
-ML-KEM-1024 and AES-256, sends it `SIGHUP` and waits for the reload, and stops
-it. It runs on the host, as `./dev` does, because it drives Docker.
+ML-KEM-1024 and AES-256, runs `reload` in it and waits for the core to apply the
+file, and stops it. It runs on the host, as `./dev` does, because it drives
+Docker.
 
 ## Dependency updates
 
