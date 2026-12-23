@@ -3,7 +3,8 @@ name: magntre-core
 services:
   go:
     build:
-      context: tools
+      context: .
+      target: tools
     working_dir: /work
     volumes:
       - .:/work
@@ -11,7 +12,9 @@ services:
       - ./.github:/work/.github:ro
       - ./compose.yaml:/work/compose.yaml:ro
       - ./dev:/work/dev:ro
-      - ./tools:/work/tools:ro
+      - ./Dockerfile:/work/Dockerfile:ro
+      - ./.dockerignore:/work/.dockerignore:ro
+      - ./scripts/image.sh:/work/scripts/image.sh:ro
       - ./.claude:/work/.claude:ro
       - ./.review:/work/.review:ro
       - ${MAGNTRE_GO_MOD_DIR:-go-mod}:/go/pkg/mod

@@ -1,14 +1,37 @@
 set -eu
 
 release=$(sed -n 's/^go //p' go.mod)
-if [ "$(go env GOVERSION)" != "go$release" ] || ! grep -qF "FROM golang:$release-" tools/Dockerfile; then
+if [ "$(go env GOVERSION)" != "go$release" ] || ! grep -qF "FROM golang:$release-" Dockerfile; then
   echo "the go line of go.mod, the image tag and the image's Go must name one release" >&2
   exit 1
 fi
 
-allowed='^$|^FROM [^ ]+:[^ @]+@sha256:[0-9a-f]{64}( AS buf)?$|^COPY --from=buf /usr/local/bin/buf /usr/local/bin/buf$'
-if grep -qvE "$allowed" tools/Dockerfile; then
-  echo "tools/Dockerfile may hold only FROM lines with a tag and a digest, and the copy of buf" >&2
+expected=$(cat <<'DOCKERFILE'
+FROM bufbuild/buf:PINNED AS buf
+
+FROM golang:PINNED AS go
+
+FROM go AS tools
+COPY --from=buf /usr/local/bin/buf /usr/local/bin/buf
+
+FROM go AS build
+ENV CGO_ENABLED=0 GOTOOLCHAIN=local
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . .
+RUN go build -trimpath -buildvcs=false -o /magntre-core ./cmd/magntre-core
+
+FROM scratch
+COPY --from=build /magntre-core /src/LICENSE /
+USER 65532:65532
+ENTRYPOINT ["/magntre-core"]
+CMD ["serve", "/etc/magntre-core/config.json"]
+DOCKERFILE
+)
+found=$(sed -E 's#^(FROM (bufbuild/buf|golang)):[^ @]+@sha256:[0-9a-f]{64} #\1:PINNED #' Dockerfile)
+if [ "$found" != "$expected" ]; then
+  echo "Dockerfile may differ from what scripts/check.sh expects only in the tag and digest of a pin" >&2
   exit 1
 fi
 

@@ -104,7 +104,7 @@ it stop passing within 10 minutes.
     magntre-core serve <file>
 
 `serve` answers [the core API](../spec/api.md) until it gets SIGINT or SIGTERM,
-and then gives the calls in progress 10 seconds. A change to the configuration
+and then gives the calls in progress 5 seconds. A change to the configuration
 or to a file takes a restart. Keep the clock synchronised: tokens and
 certificates are dated.
 
@@ -132,6 +132,32 @@ when `GODEBUG` has `http2debug`, both of which would write what connections
 carry, or in Go's FIPS 140-3 mode
 ([ADR 0006](../architecture/adr/0006-the-core-does-not-run-in-fips-140-3-mode.md)).
 `check` sees only its own environment.
+
+## Running in a container
+
+The repository builds an image of the core. None is published, so build it from
+a commit:
+
+    docker build -t magntre-core https://github.com/magntre/core.git#<commit>
+
+The image holds the core and its license, runs as the user 65532 and starts
+`serve /etc/magntre-core/config.json`. Mount the configuration and the files it
+names read-only under `/etc/magntre-core/`:
+
+    docker run -v <directory>:/etc/magntre-core:ro -p 127.0.0.1:8443:8443 \
+        --log-opt max-size=100m --log-opt max-file=5 magntre-core
+
+The process has to be able to read the files, and a private key is readable by
+its owner only: make 65532 the owner of the keys, or run the container with
+`--user` set to their owner. The host in `server.listen` must be one the
+container can be reached on, such as `0.0.0.0`, and the port there is the one to
+publish. The limits on the log keep it from filling the disk.
+
+The other commands run through the image too:
+
+    docker run --rm -v <directory>:/etc/magntre-core:ro magntre-core \
+        check /etc/magntre-core/config.json
+    docker run --rm -i magntre-core secret-digest < secret
 
 ## Commands
 
