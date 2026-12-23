@@ -232,3 +232,104 @@ func TestARegistrationIsSeenWhole(t *testing.T) {
 	})
 	running.Wait()
 }
+
+func declared() registry.Target {
+	return registry.Target{
+		Name:                 "records",
+		Registrar:            "records-service",
+		RegistrarCredentials: []string{"first", "second"},
+		Scopes:               []string{"read", "write"},
+		Marked:               []string{"write"},
+	}
+}
+
+func TestARegistrationStandsOnlyWhileWhatItRestsOnDoes(t *testing.T) {
+	for name, row := range map[string]struct {
+		change func(*registry.Target)
+		stands bool
+	}{
+		"nothing changed":       {func(*registry.Target) {}, true},
+		"scopes reordered":      {func(target *registry.Target) { slices.Reverse(target.Scopes) }, true},
+		"a mark named twice":    {func(target *registry.Target) { target.Marked = append(target.Marked, "write") }, true},
+		"a credential added":    {func(target *registry.Target) { target.RegistrarCredentials = []string{"first", "second", "third"} }, true},
+		"a credential removed":  {func(target *registry.Target) { target.RegistrarCredentials = []string{"second"} }, false},
+		"a credential replaced": {func(target *registry.Target) { target.RegistrarCredentials = []string{"first", "third"} }, false},
+		"another registrar":     {func(target *registry.Target) { target.Registrar = "archive-service" }, false},
+		"a scope added":         {func(target *registry.Target) { target.Scopes = append(target.Scopes, "later") }, false},
+		"a scope removed":       {func(target *registry.Target) { target.Scopes = []string{"write"} }, false},
+		"a mark added":          {func(target *registry.Target) { target.Marked = append(target.Marked, "read") }, false},
+		"a mark removed":        {func(target *registry.Target) { target.Marked = nil }, false},
+		"another target name":   {func(target *registry.Target) { target.Name = "archive" }, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			held := registry.New([]registry.Target{declared()})
+			register(t, held, scope("read", get), scope("write", put))
+			next := declared()
+			row.change(&next)
+
+			dropped := held.Declare([]registry.Target{next})
+
+			methods, want := held.Methods("records", []string{"write"}), []string{put}
+			var lost []string
+			if !row.stands {
+				want, lost = nil, []string{"records"}
+			}
+			if !slices.Equal(methods, want) || !slices.Equal(dropped, lost) {
+				t.Errorf("the target holds %v and %v was dropped, want %v and %v", methods, dropped, want, lost)
+			}
+		})
+	}
+}
+
+func TestANewDeclarationStartsEmptyAndRulesTheNextRegistration(t *testing.T) {
+	held := registry.New(nil)
+	check(t, held, []string{"read"}, []string{get}, registry.NotHeld, 0)
+	if dropped := held.Declare([]registry.Target{declared()}); dropped != nil {
+		t.Errorf("%v was dropped, want nothing", dropped)
+	}
+	check(t, held, []string{"read"}, []string{get}, registry.Unregistered, 0)
+	register(t, held, scope("read", get))
+	held.Declare(nil)
+	held.Declare([]registry.Target{declared()})
+	check(t, held, []string{"read"}, []string{get}, registry.Unregistered, 0)
+
+	changed := declared()
+	changed.Registrar, changed.Marked = "archive-service", []string{"read"}
+	held.Declare([]registry.Target{changed})
+	for caller, want := range map[string]registry.Reason{
+		"records-service": registry.ReasonNotRegistrar,
+		"archive-service": registry.ReasonMarkedMethodShared,
+	} {
+		_, err := held.Register(caller, "records", []registry.Scope{scope("read", get), scope("write", get)})
+		if refusal, found := errors.AsType[*registry.Refusal](err); !found || refusal.Reason != want {
+			t.Errorf("Register by %s = %v, want %s", caller, err, want)
+		}
+	}
+}
+
+func TestADeclarationLosesNoRegistration(t *testing.T) {
+	targets := []registry.Target{declared()}
+	held := registry.New(targets)
+	for i := range 1000 {
+		method := []string{get, put}[i%2]
+		var running sync.WaitGroup
+		running.Go(func() {
+			held.Check("records", []string{"read"}, []string{method})
+			held.Methods("records", []string{"read"})
+		})
+		running.Go(func() {
+			if dropped := held.Declare(targets); dropped != nil {
+				t.Errorf("the same declaration dropped %v", dropped)
+			}
+		})
+		running.Go(func() {
+			if _, err := held.Register("records-service", "records", []registry.Scope{scope("read", method)}); err != nil {
+				t.Error(err)
+			}
+		})
+		running.Wait()
+		if answer, _ := held.Check("records", []string{"read"}, []string{method}); answer != registry.Held {
+			t.Fatalf("registration %d was lost: %v", i, answer)
+		}
+	}
+}

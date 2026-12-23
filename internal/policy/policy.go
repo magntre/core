@@ -133,6 +133,7 @@ func (p *Policy) Size() (targets, callers int) {
 func (p *Policy) Declarations() []registry.Target {
 	declared := slices.Clone(p.targets)
 	for i := range declared {
+		declared[i].RegistrarCredentials = slices.Clone(declared[i].RegistrarCredentials)
 		declared[i].Scopes = slices.Clone(declared[i].Scopes)
 		declared[i].Marked = slices.Clone(declared[i].Marked)
 	}
