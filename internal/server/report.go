@@ -51,6 +51,34 @@ func (r *Reporter) started(address net.Addr, keyIDs []string) {
 		slog.Any("publishedKeys", keyIDs))
 }
 
+func (r *Reporter) ConfigurationRead(digest string, targets, callers int) {
+	r.write(slog.LevelInfo, "configuration read",
+		slog.String("sha384", digest),
+		slog.Int("targets", targets),
+		slog.Int("callers", callers))
+}
+
+func (r *Reporter) ConfigurationReloaded(digest string, targets, callers int, dropped []string) {
+	attributes := []slog.Attr{
+		slog.String("sha384", digest),
+		slog.Int("targets", targets),
+		slog.Int("callers", callers),
+		slog.String("notRead", "certificates and keys, which take a restart"),
+	}
+	if len(dropped) > 0 {
+		attributes = append(attributes, slog.Any("droppedRegistrations", dropped))
+	}
+	r.write(slog.LevelInfo, "configuration reloaded", attributes...)
+}
+
+func (r *Reporter) ConfigurationRefused(digest string, err error) {
+	attributes := []slog.Attr{slog.String("error", err.Error())}
+	if digest != "" {
+		attributes = append(attributes, slog.String("sha384", digest))
+	}
+	r.write(slog.LevelError, "configuration refused", attributes...)
+}
+
 func (r *Reporter) expiring(expiries []serverfiles.Expiry) {
 	for _, expiry := range expiries {
 		level := slog.LevelInfo

@@ -67,6 +67,17 @@ if ! printf '%s\n' "$answer" | grep -qF 'Cipher is TLS_AES_256_GCM_SHA384'; then
   exit 1
 fi
 
+docker kill --signal HUP "$core" >/dev/null
+attempts=0
+until docker logs "$core" 2>&1 | grep -qF '"msg":"configuration reloaded"'; do
+  attempts=$((attempts + 1))
+  if [ "$attempts" -eq 10 ]; then
+    echo 'the image did not reload its configuration on SIGHUP' >&2
+    exit 1
+  fi
+  sleep 1
+done
+
 docker stop "$core" >/dev/null
 wait "$serving"
-echo "the image serves and stops cleanly"
+echo "the image serves, reloads and stops cleanly"

@@ -103,7 +103,7 @@ func (p *Policy) Server() (Server, bool) {
 		return Server{}, false
 	}
 	server := *p.server
-	server.PublishedKeys = slices.Clone(server.PublishedKeys)
+	server.PublishedKeys = append([]string(nil), server.PublishedKeys...)
 	return server, true
 }
 
