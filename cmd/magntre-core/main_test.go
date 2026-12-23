@@ -24,7 +24,11 @@ import (
 )
 
 func quiet() process {
-	return process{getenv: func(string) string { return "" }}
+	return process{
+		getenv: func(string) string { return "" },
+		notify: func(chan<- os.Signal, ...os.Signal) {},
+		ignore: func(chan<- os.Signal) {},
+	}
 }
 
 func execute(stdin string, args ...string) (code int, stdout, stderr string) {
@@ -163,6 +167,7 @@ type written struct {
 	signingKey crypto.Signer
 	server     certtest.Issued
 	callers    certtest.Issued
+	root       certtest.Issued
 }
 
 func serverConfiguration(t *testing.T) (string, written) {
@@ -183,7 +188,8 @@ func serverConfiguration(t *testing.T) (string, written) {
 		return der
 	}
 	serverKey, signingKey := certtest.Key(t, mldsa.MLDSA87()), certtest.Key(t, mldsa.MLDSA87())
-	server := certtest.Leaf(t, serverKey, certtest.Root(t, certtest.Key(t, mldsa.MLDSA87())), x509.ExtKeyUsageServerAuth)
+	root := certtest.Root(t, certtest.Key(t, mldsa.MLDSA87()))
+	server := certtest.Leaf(t, serverKey, root, x509.ExtKeyUsageServerAuth)
 	callers := certtest.Root(t, certtest.Key(t, mldsa.MLDSA87()))
 	configuration, err := json.Marshal(map[string]any{
 		"issuer": "core.example", "targets": []any{}, "callers": []any{},
@@ -202,7 +208,7 @@ func serverConfiguration(t *testing.T) (string, written) {
 	if err := os.WriteFile(path, configuration, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	return path, written{directory, signingKey, server, callers}
+	return path, written{directory, signingKey, server, callers, root}
 }
 
 func TestCheckReadsTheServerFiles(t *testing.T) {

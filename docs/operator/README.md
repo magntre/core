@@ -1,7 +1,8 @@
 # Operating the core
 
-The core reads one JSON file when it starts, which says who may get a token for
-what (ADR 0003). [example.json](example.json) is a complete file. Its
+The core reads one JSON file when it starts, and again when told to
+([Reloading](#reloading)), which says who may get a token for what (ADR 0003,
+ADR 0009). [example.json](example.json) is a complete file. Its
 thumbprint and digest are placeholders that match no credential, and the files
 it names are yours to make.
 
@@ -51,8 +52,9 @@ moves to another scope is no longer covered, and the log says that it moved.
 A target tells the running core which methods each of its scopes holds
 ([`Register`](../spec/api.md#register)), authenticating as the caller that
 `registeredBy` names. That caller needs no grant. The core keeps this in memory
-only, so after a restart it mints nothing for a target until the target has
-registered again, which a target does about every 30 seconds. A target changes
+only, so after a restart, or a [reload](#reloading) that drops a registration,
+it mints nothing for a target until the target has registered again, which a
+target does about every 30 seconds. A target changes
 what its scopes hold without you: read the log to see it. Whoever holds the
 credential of that caller decides what the scopes hold, marked ones included.
 
@@ -121,9 +123,10 @@ it stop passing within 10 minutes.
     magntre-core serve <file>
 
 `serve` answers [the core API](../spec/api.md) until it gets SIGINT or SIGTERM,
-and then gives the calls in progress 5 seconds. A change to the configuration
-or to a file takes a restart. Keep the clock synchronised: tokens and
-certificates are dated.
+and then gives the calls in progress 5 seconds. A change of callers, grants or
+targets is applied by a [reload](#reloading), and any other change to the
+configuration or to a file takes a restart. Keep the clock synchronised: tokens
+and certificates are dated.
 
 Whoever can reach the port can use up its 256 connections, so it must not be
 reachable from untrusted hosts. To see that the core is up, open a TCP
@@ -133,15 +136,19 @@ without a byte is not logged.
 It logs to standard error, one JSON object a line, apart from errors of the gRPC
 library, which are plain text:
 
-- at the start, the address and the ids of the published keys;
+- at the start, the address, the ids of the published keys, the numbers of
+  targets and callers and the SHA-384 of the configuration file;
+- each reload, with the same numbers and SHA-384 and the targets whose
+  registration it dropped, and each refused reload, with why;
 - at the start and every day, when each certificate of `server` expires, as a
   warning when that is less than 30 days away;
 - each token it mints: caller, target, tenant, `jti`, lifetime and, for a
   certificate caller, when its certificate expires;
 - each answered `List`: the caller and the number of targets;
-- the first registration of each target since the core started, each scope that
-  a registration changes, with the methods added and removed, and, at every
-  registration that has any, the scope names that the file does not list;
+- the first registration of each target since the core started or a reload
+  dropped its registration, each scope that a registration changes, with the
+  methods added and removed, and, at every registration that has any, the scope
+  names that the file does not list;
 - each refusal with its reason. Refused credentials and failed handshakes,
   which anyone can cause, are limited to 10 lines a second for each reason, and
   a later line of that reason says how many were left out.
@@ -154,6 +161,41 @@ carry, or in Go's FIPS 140-3 mode
 ([ADR 0006](../architecture/adr/0006-the-core-does-not-run-in-fips-140-3-mode.md)).
 `check` sees only its own environment.
 
+## Reloading
+
+On `SIGHUP` the core reads the configuration file again and applies its callers,
+grants and targets without stopping
+([ADR 0009](../architecture/adr/0009-the-configuration-is-read-again-on-a-signal.md)):
+
+    kill -HUP <process id>
+    docker kill --signal=HUP <container>
+
+The signal returns nothing, so read the log. `configuration reloaded` says that
+the file was applied, and `configuration refused` that the core kept what it had,
+and why. Both give the SHA-384 of the file that was read, which
+`openssl dgst -sha384 <file>` prints for yours: if the two differ, the core read
+something else. A file that the core could not read has none.
+
+Run `check` first. A reload also refuses a file that changes `issuer` or anything
+in `server`, which `check` cannot see, because it does not compare with what
+runs. Those changes take a restart, and so does a replaced certificate or key
+file, which a reload does not read.
+
+A credential that you remove is refused from the next request, on open
+connections too. Tokens already got with it work until they expire. Withdraw a
+leaked credential in an edit of its own, so that nothing else can get the file
+refused, and if the reload is refused all the same, restart: the core then either
+applies the file on disk or does not start.
+
+A target keeps what it registered while its scope names, its marks and the caller
+that may register it are the same and that caller has lost no credential.
+Otherwise nothing is minted for it until it registers again, for up to about
+35 seconds, and `configuration reloaded` names it in `droppedRegistrations`.
+
+A reload closes no connection, so a caller learns of a new grant only by asking
+again. A core run from a terminal reloads, and lives on, when the terminal
+closes.
+
 ## Running in a container
 
 The repository builds an image of the core. None is published, so build it from
@@ -163,7 +205,9 @@ a commit:
 
 The image holds the core and its license, runs as the user 65532 and starts
 `serve /etc/magntre-core/config.json`. Mount the configuration and the files it
-names read-only under `/etc/magntre-core/`:
+names read-only under `/etc/magntre-core/`, as a directory: a configuration file
+mounted alone stays the old one when an editor replaces it, and a reload reads
+that.
 
     docker run -v <directory>:/etc/magntre-core:ro -p 127.0.0.1:8443:8443 \
         --log-opt max-size=100m --log-opt max-file=5 magntre-core
@@ -217,9 +261,10 @@ copy. The caller sends it as `authorization: Secret <secret>`. A guessed secret
 is not rate limited, so never choose one by hand.
 
 To replace a certificate or a secret, add the new thumbprint or digest beside
-the old one and restart, move the caller over, then remove the old one and
-restart. To withdraw one, remove it and restart. Tokens already got with it work
-until they expire.
+the old one and reload, move the caller over, then remove the old one and
+reload. To withdraw one, remove it and reload. Tokens already got with it work
+until they expire. Removing a credential of a caller that registers a target
+also drops what the target registered ([Reloading](#reloading)).
 
 Some TLS libraries send no certificate to the Go release the core is built
 with ([the core API](../spec/api.md#authentication)). A caller built on one can
@@ -230,5 +275,6 @@ are then not bound to a certificate, and it cannot hold a scope in
 A caller has one kind of credential. To move one from a secret to a certificate
 without a gap, add a second caller with a new name and the same grants, move
 over to it, then remove the first. Its tokens then carry the new name as `sub`.
-`registeredBy` names one caller, so change it in the restart before the target
-moves over, and expect its registrations to be refused until it has.
+`registeredBy` names one caller, so change it just before the target moves over:
+the reload drops what the target registered, and nothing is minted for it until
+the new caller has registered.

@@ -9,6 +9,14 @@ import (
 const writableByOthers = 0o022
 
 func Load(path string) (*Policy, error) {
+	data, err := Read(path)
+	if err != nil {
+		return nil, err
+	}
+	return Parse(data)
+}
+
+func Read(path string) ([]byte, error) {
 	data, err := files.Read(path, writableByOthers)
 	switch {
 	case errors.Is(err, files.ErrNotRegular):
@@ -18,5 +26,5 @@ func Load(path string) (*Policy, error) {
 	case err != nil:
 		return nil, err
 	}
-	return Parse(data)
+	return data, nil
 }

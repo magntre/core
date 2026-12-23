@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"os"
+	"os/signal"
 	"strings"
 )
 
@@ -12,10 +13,12 @@ type process struct {
 	getenv func(string) string
 	fips   bool
 	listen func(network, address string) (net.Listener, error)
+	notify func(chan<- os.Signal, ...os.Signal)
+	ignore func(chan<- os.Signal)
 }
 
 func host() process {
-	return process{getenv: os.Getenv, fips: fips140.Enabled(), listen: net.Listen}
+	return process{getenv: os.Getenv, fips: fips140.Enabled(), listen: net.Listen, notify: signal.Notify, ignore: signal.Stop}
 }
 
 func refuseProcess(running process) error {

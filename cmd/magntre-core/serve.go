@@ -5,11 +5,13 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"os"
+	"sync"
+	"syscall"
 	"time"
 
 	"github.com/magntre/core/internal/authn"
 	"github.com/magntre/core/internal/mint"
-	"github.com/magntre/core/internal/policy"
 	"github.com/magntre/core/internal/registry"
 	"github.com/magntre/core/internal/server"
 	"github.com/magntre/core/internal/serverfiles"
@@ -21,7 +23,10 @@ func serve(ctx context.Context, path string, logs io.Writer, running process) er
 	if err := refuseProcess(running); err != nil {
 		return err
 	}
-	loaded, err := policy.Load(path)
+	signals := make(chan os.Signal, 1)
+	running.notify(signals, syscall.SIGHUP)
+	defer running.ignore(signals)
+	loaded, digest, err := load(path)
 	if err != nil {
 		return err
 	}
@@ -33,7 +38,9 @@ func serve(ctx context.Context, path string, logs io.Writer, running process) er
 	if err != nil {
 		return err
 	}
-	authenticator, err := authn.New(loaded, time.Now)
+	callers := &directory{}
+	callers.current.Store(loaded)
+	authenticator, err := authn.New(callers, time.Now)
 	if err != nil {
 		return err
 	}
@@ -55,5 +62,14 @@ func serve(ctx context.Context, path string, logs io.Writer, running process) er
 	if err != nil {
 		return err
 	}
+	reloading := &reloader{path: path, issuer: loaded.Issuer(), server: configured, callers: callers, targets: targets, report: report}
+	targetCount, callerCount := loaded.Size()
+	report.ConfigurationRead(digest, targetCount, callerCount)
+
+	var waiting sync.WaitGroup
+	defer waiting.Wait()
+	watched, unwatch := context.WithCancel(ctx)
+	defer unwatch()
+	waiting.Go(func() { reloading.on(watched, signals) })
 	return serving.Serve(ctx, listener)
 }
