@@ -3,7 +3,6 @@ package policy
 import (
 	"encoding/json/v2"
 	"reflect"
-	"slices"
 	"strings"
 	"testing"
 
@@ -90,19 +89,22 @@ func encode(t *testing.T, file object) []byte {
 	return data
 }
 
-func TestScopesSaysWhatACallerHolds(t *testing.T) {
+func TestGrantsSaysWhatACallerHolds(t *testing.T) {
 	policy, err := Parse(encode(t, configuration()))
 	if err != nil {
 		t.Fatal(err)
 	}
+	grant := func(scope string, tenants ...string) []Grant {
+		return []Grant{{Tenants: tenants, Scopes: []string{scope}}}
+	}
 	cases := []struct {
 		name, caller, target, tenant string
-		scopes                       []string
+		grants                       []Grant
 		gap                          Gap
 	}{
-		{"one grant", "reader", "records", "tenant-a", []string{read}, Granted},
-		{"another grant of the same caller", "reader", "records", "tenant-b", []string{write}, Granted},
-		{"several tenants in a grant", "writer", "records", "tenant-b", []string{write}, Granted},
+		{"one grant", "reader", "records", "tenant-a", grant(read, "tenant-a"), Granted},
+		{"another grant of the same caller", "reader", "records", "tenant-b", grant(write, "tenant-b"), Granted},
+		{"several tenants in a grant", "writer", "records", "tenant-b", grant(write, "tenant-a", "tenant-b"), Granted},
 		{"another target", "reader", "archive", "tenant-a", nil, TargetNotGranted},
 		{"a target nobody lists", "reader", "nowhere", "tenant-a", nil, TargetNotGranted},
 		{"another tenant", "reader", "records", "tenant-c", nil, TenantNotGranted},
@@ -113,9 +115,9 @@ func TestScopesSaysWhatACallerHolds(t *testing.T) {
 		if !ok {
 			t.Fatalf("%s: no caller %s", test.name, test.caller)
 		}
-		scopes, gap := found.Scopes(test.target, test.tenant)
-		if !slices.Equal(scopes, test.scopes) || gap != test.gap {
-			t.Errorf("%s: Scopes = %v, %d, want %v, %d", test.name, scopes, gap, test.scopes, test.gap)
+		grants, gap := found.Grants(test.target, test.tenant)
+		if !reflect.DeepEqual(grants, test.grants) || gap != test.gap {
+			t.Errorf("%s: Grants = %v, %d, want %v, %d", test.name, grants, gap, test.grants, test.gap)
 		}
 	}
 	if _, found := policy.Caller("nobody"); found {
@@ -134,13 +136,17 @@ func TestScopesSaysWhatACallerHolds(t *testing.T) {
 	}
 }
 
-func TestScopesOfSeveralGrantsAddUp(t *testing.T) {
+func TestGrantsForOneTenantStayApart(t *testing.T) {
 	file := configuration()
 	grantOf(file, 0, 1)["tenants"] = list{"tenant-a"}
 	found, _ := targetsOf(t, file, "reader")
 
-	if scopes, gap := found.Scopes("records", "tenant-a"); gap != Granted || !slices.Equal(scopes, []string{read, write}) {
-		t.Errorf("Scopes = %v, %d", scopes, gap)
+	want := []Grant{
+		{Tenants: []string{"tenant-a"}, Scopes: []string{read}},
+		{Tenants: []string{"tenant-a"}, Scopes: []string{write}},
+	}
+	if grants, gap := found.Grants("records", "tenant-a"); gap != Granted || !reflect.DeepEqual(grants, want) {
+		t.Errorf("Grants = %v, %d", grants, gap)
 	}
 }
 
@@ -220,19 +226,20 @@ func TestTargetsAreWhatACallerIsGranted(t *testing.T) {
 func TestChangingWhatIsReturnedChangesNothing(t *testing.T) {
 	found, got := targetsOf(t, configuration(), "reader")
 	_, want := targetsOf(t, configuration(), "reader")
-	scopes, _ := found.Scopes("records", "tenant-a")
+	grants, _ := found.Grants("records", "tenant-a")
 
 	got[0].Grants[0].Tenants[0] = "tenant-c"
 	got[0].Grants[0].Scopes[0] = remove
 	got[0].Grants[1] = Grant{}
 	got[0].Address = "elsewhere:1"
-	scopes[0] = remove
+	grants[0].Scopes[0], grants[0].Tenants[0] = remove, "tenant-c"
 
 	if after := found.Targets(); !reflect.DeepEqual(after, want) {
 		t.Errorf("%+v", after)
 	}
-	if after, _ := found.Scopes("records", "tenant-a"); !slices.Equal(after, []string{read}) {
-		t.Errorf("Scopes = %v", after)
+	wantGrants := []Grant{{Tenants: []string{"tenant-a"}, Scopes: []string{read}}}
+	if after, _ := found.Grants("records", "tenant-a"); !reflect.DeepEqual(after, wantGrants) {
+		t.Errorf("Grants = %v", after)
 	}
 }
 

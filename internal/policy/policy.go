@@ -39,11 +39,23 @@ type Grant struct {
 	Scopes  []string
 }
 
+func (g Grant) clone() Grant {
+	return Grant{Tenants: slices.Clone(g.Tenants), Scopes: slices.Clone(g.Scopes)}
+}
+
+func cloneGrants(grants []Grant) []Grant {
+	cloned := slices.Clone(grants)
+	for i := range cloned {
+		cloned[i] = cloned[i].clone()
+	}
+	return cloned
+}
+
 type Caller struct {
 	name        string
 	certificate bool
 	targets     []Target
-	held        map[holding][]string
+	held        map[holding][]Grant
 }
 
 func (c *Caller) Name() string {
@@ -57,11 +69,7 @@ func (c *Caller) UsesCertificate() bool {
 func (c *Caller) Targets() []Target {
 	targets := slices.Clone(c.targets)
 	for i := range targets {
-		grants := slices.Clone(targets[i].Grants)
-		for j := range grants {
-			grants[j] = Grant{Tenants: slices.Clone(grants[j].Tenants), Scopes: slices.Clone(grants[j].Scopes)}
-		}
-		targets[i].Grants = grants
+		targets[i].Grants = cloneGrants(targets[i].Grants)
 	}
 	return targets
 }
@@ -75,13 +83,13 @@ func (c *Caller) hold(target, address string, granted Grant) {
 	c.targets[i].Grants = append(c.targets[i].Grants, granted)
 	for _, tenant := range granted.Tenants {
 		held := holding{target, tenant}
-		c.held[held] = append(c.held[held], granted.Scopes...)
+		c.held[held] = append(c.held[held], granted)
 	}
 }
 
-func (c *Caller) Scopes(target, tenant string) ([]string, Gap) {
-	if scopes, found := c.held[holding{target, tenant}]; found {
-		return slices.Clone(scopes), Granted
+func (c *Caller) Grants(target, tenant string) ([]Grant, Gap) {
+	if grants, found := c.held[holding{target, tenant}]; found {
+		return cloneGrants(grants), Granted
 	}
 	if slices.ContainsFunc(c.targets, func(held Target) bool { return held.Name == target }) {
 		return nil, TenantNotGranted

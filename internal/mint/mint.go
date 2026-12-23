@@ -100,12 +100,16 @@ func checkForm(request Request) error {
 }
 
 func (m *Minter) checkGrant(caller *policy.Caller, request Request) error {
-	scopes, gap := caller.Scopes(request.Target, request.Tenant)
+	grants, gap := caller.Grants(request.Target, request.Tenant)
 	switch gap {
 	case policy.TargetNotGranted:
 		return refuse(ReasonTargetNotGranted)
 	case policy.TenantNotGranted:
 		return refuse(ReasonTenantNotGranted)
+	}
+	var scopes []string
+	for _, grant := range grants {
+		scopes = append(scopes, grant.Scopes...)
 	}
 	switch answer, position := m.registry.Check(request.Target, scopes, request.Methods); answer {
 	case registry.Held:

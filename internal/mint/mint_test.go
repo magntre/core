@@ -66,11 +66,12 @@ func configuration(t *testing.T) *policy.Policy {
 	file, err := json.Marshal(map[string]any{
 		"issuer": issuer,
 		"targets": []any{
-			map[string]any{"name": "records", "address": "records.internal:8443", "registeredBy": "bound", "scopes": []string{"read", "write"}},
+			map[string]any{"name": "records", "address": "records.internal:8443", "registeredBy": "bound", "scopes": []string{"read", "write", "browse"}},
 		},
 		"callers": []any{
 			map[string]any{"name": "bound", "certificates": []string{thumbprint}, "grants": []any{
 				map[string]any{"target": "records", "tenants": []string{"tenant-a", "tenant-b"}, "scopes": []string{"read", "write"}},
+				map[string]any{"target": "records", "tenants": []string{"tenant-a", "tenant-b"}, "scopes": []string{"browse"}},
 			}},
 			map[string]any{"name": "unbound", "secrets": []string{syntax.SHA384([]byte("secret"))}, "grants": []any{
 				map[string]any{"target": "records", "tenants": []string{"tenant-a"}, "scopes": []string{"read"}},
@@ -102,7 +103,7 @@ func identity(t *testing.T, name string) authn.Identity {
 func registered(t *testing.T) *registry.Registry {
 	t.Helper()
 	targets := registry.New(configuration(t).Declarations())
-	scopes := []registry.Scope{{Name: "read", Methods: []string{get}}, {Name: "write", Methods: []string{put}}}
+	scopes := []registry.Scope{{Name: "read", Methods: []string{get}}, {Name: "write", Methods: []string{put}}, {Name: "browse", Methods: []string{list}}}
 	if _, err := targets.Register("bound", "records", scopes); err != nil {
 		t.Fatal(err)
 	}
@@ -215,9 +216,9 @@ func TestRefuses(t *testing.T) {
 	}
 }
 
-func TestMintsMethodsOfSeveralScopes(t *testing.T) {
+func TestMintsMethodsOfSeveralGrants(t *testing.T) {
 	asked := request()
-	asked.Methods = []string{put, get}
+	asked.Methods = []string{put, get, list}
 
 	if _, err := minter(t, &recorder{}).Mint(identity(t, "bound"), asked); err != nil {
 		t.Error(err)
