@@ -134,6 +134,22 @@ func TestSignBoundToACertificate(t *testing.T) {
 	}
 }
 
+func TestSignRestricted(t *testing.T) {
+	claims := signingClaims()
+	claims.Only = []Rule{{"example.name": {Prefix: []string{"a."}}}}
+	token, _, err := newSigner(t, testKey()).Sign(claims)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parts := strings.Split(token.Reveal(), ".")
+	if got := members(t, decodePart(t, parts[0]))["typ"]; got != "magntre-restricted+jwt" {
+		t.Errorf("typ %v", got)
+	}
+	if got := marshal(t, members(t, decodePart(t, parts[1]))["only"]); got != `[{"example.name":{"prefix":["a."]}}]` {
+		t.Errorf("only %s", got)
+	}
+}
+
 func TestSignSetsTheIdentifier(t *testing.T) {
 	signer := newSigner(t, &fakeKey{signature: make([]byte, mldsa.MLDSA87SignatureSize)})
 	_, first, err := signer.Sign(signingClaims())

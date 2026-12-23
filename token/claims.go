@@ -16,6 +16,7 @@ type Claims struct {
 	Expires               int64
 	ID                    string
 	CertificateThumbprint string
+	Only                  []Rule
 }
 
 func (c Claims) check() error {
@@ -48,7 +49,7 @@ func (c Claims) checkLimits() error {
 	if c.CertificateThumbprint != "" && !syntax.IsSHA384(c.CertificateThumbprint) {
 		return fmt.Errorf("token: x5t#S384 must be a base64url SHA-384")
 	}
-	return nil
+	return checkRules(c.Only)
 }
 
 func (c Claims) checkLifetime() error {

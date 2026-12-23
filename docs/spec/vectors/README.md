@@ -5,7 +5,7 @@ both files and must reach the stated result, with the stated reason.
 
 - `token.json`: the cases per reason, limit and grammar rule, written by the Go
   code.
-- `openssl.json`: a token signed outside Go, with OpenSSL 3.5.
+- `openssl.json`: tokens signed outside Go, with OpenSSL 3.5.
 
 Everything here is test data. The private keys were discarded when the files were
 made. Do not trust these keys or certificates for anything else.
@@ -20,6 +20,7 @@ Both files have the same members.
 | `issuer` | string | the issuer the verifier expects |
 | `audience` | string | the verifier's own name |
 | `now` | integer | the verifier's clock for every case, seconds since the epoch |
+| `dimensions` | object | the name of a dimension to the array of methods that enforce it |
 | `certificates` | object | name to the DER encoding of an X.509 certificate, base64url without padding |
 | `keySets` | object | name to a JSON Web Key Set as the core publishes it, or `null` |
 | `cases` | array | the cases |
@@ -33,15 +34,17 @@ Every other certificate is issued by the certificate `authority`.
 | `name` | string | unique across both files |
 | `authorization` | array of strings | the values of the call's `authorization` metadata entries, in order |
 | `method` | string | the full gRPC path of the called method |
+| `object` | object, optional | dimension to value: the object that is asked about once the call is accepted |
 | `certificate` | string, optional | a name in `certificates`: the leaf the caller presented and the target verified; absent when none was presented |
 | `keySet` | string | a name in `keySets` |
 | `keySetAge` | integer, optional | seconds between the start of the key set's fetch and `now`; absent means 0 |
 | `reason` | string, optional | the expected refusal; absent when the token is accepted |
-| `claims` | object | present when the token is accepted, and only then: the claims the verifier returns |
+| `claims` | object | present when the case has no `reason`, and only then: the claims the verifier returns |
 
 ## Running a case
 
-1. Make a verifier for `issuer` and `audience`, with its clock at `now`.
+1. Make a verifier for `issuer` and `audience`, with its clock at `now`, whose
+   methods enforce the dimensions of `dimensions`.
 2. Give it the key set `keySets[keySet]`, fetched `keySetAge` seconds before
    `now`. When the value is `null`, or the fetch of that document would fail (the
    specification says when, for example a `priv` member or no key the verifier
@@ -50,14 +53,16 @@ Every other certificate is issued by the certificate `authority`.
 3. Verify a call with `authorization`, `method` and the connection. With
    `certificate`, the verified chain is that certificate followed by
    `authority`.
-4. Compare the reason.
-5. For an accepted case, compare the claims. A verifier returns every claim
+4. When the call is accepted and the case has `object`, ask the verifier about
+   it; an empty object is asked about too.
+5. Compare the reason, of the call or of the object.
+6. For an accepted case, compare the claims. A verifier returns every claim
    that the specification's claims table lists and the token carries, and no
    other. `claims` holds them under the same names and JSON types: `iat` and
    `exp` are integers, `methods` is an array of strings in the token's order,
-   and `cnf`, when the token has one, is an object with the one member
-   `x5t#S384`. Write what your verifier returns in that form; the order of
-   members does not matter.
+   `cnf`, when the token has one, is an object with the one member `x5t#S384`,
+   and `only`, when the token has one, is as in the token. Write what your
+   verifier returns in that form; the order of members does not matter.
 
 The vectors do not cover TLS itself, so no case presents a certificate that
 fails verification.

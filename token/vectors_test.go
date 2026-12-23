@@ -18,8 +18,8 @@ import (
 )
 
 const (
-	vectorVersion  = 1
-	vectorDigest   = "XdIdFKfY5ODpLiOmAO_kfOQgBRY1nJh2W2YNrGAM6f2ehVCJmtcdqg9s03QC4dMf"
+	vectorVersion  = 2
+	vectorDigest   = "aZ9r7Q89MjoGgS07c-0oSGcih_DTVntbnfGdD2rkGn0HDqAzglyICb7EM0VaPjbl"
 	generatedFile  = "../docs/spec/vectors/token.json"
 	signedOutside  = "../docs/spec/vectors/openssl.json"
 	regenerateHint = "run ./dev go test ./token -run TestUpdateVectors -update-vectors"
@@ -32,20 +32,22 @@ type vectorSet struct {
 	Issuer       string                    `json:"issuer"`
 	Audience     string                    `json:"audience"`
 	Now          int64                     `json:"now"`
+	Dimensions   Dimensions                `json:"dimensions"`
 	Certificates map[string]string         `json:"certificates"`
 	KeySets      map[string]jsontext.Value `json:"keySets"`
 	Cases        []vector                  `json:"cases"`
 }
 
 type vector struct {
-	Name          string         `json:"name"`
-	Authorization []string       `json:"authorization"`
-	Method        string         `json:"method"`
-	Certificate   string         `json:"certificate,omitzero"`
-	KeySet        string         `json:"keySet"`
-	KeySetAge     int64          `json:"keySetAge,omitzero"`
-	Reason        Reason         `json:"reason,omitzero"`
-	Claims        jsontext.Value `json:"claims,omitzero"`
+	Name          string            `json:"name"`
+	Authorization []string          `json:"authorization"`
+	Method        string            `json:"method"`
+	Object        map[string]string `json:"object,omitzero"`
+	Certificate   string            `json:"certificate,omitzero"`
+	KeySet        string            `json:"keySet"`
+	KeySetAge     int64             `json:"keySetAge,omitzero"`
+	Reason        Reason            `json:"reason,omitzero"`
+	Claims        jsontext.Value    `json:"claims,omitzero"`
 }
 
 func inVectors(connection tls.ConnectionState) bool {
@@ -59,6 +61,7 @@ func vectorOf(t *testing.T, name string, a *attempt, reason Reason) vector {
 		Name:          name,
 		Authorization: request.Authorization,
 		Method:        request.Method,
+		Object:        a.object,
 		KeySet:        a.keySet,
 		KeySetAge:     int64(a.keySetAge / time.Second),
 		Reason:        reason,
@@ -75,7 +78,7 @@ func vectorOf(t *testing.T, name string, a *attempt, reason Reason) vector {
 	}
 	if reason == "" {
 		known := map[string]any{}
-		for _, claim := range []string{"iss", "aud", "sub", "tenant", "methods", "iat", "exp", "jti", "cnf"} {
+		for _, claim := range []string{"iss", "aud", "sub", "tenant", "methods", "iat", "exp", "jti", "cnf", "only"} {
 			if value, present := a.claims[claim]; present {
 				known[claim] = value
 			}
@@ -92,6 +95,8 @@ func tableVectors(t *testing.T) vectorSet {
 		Issuer:   testIssuer,
 		Audience: testAudience,
 		Now:      testNow,
+
+		Dimensions: testDimensions,
 		Certificates: map[string]string{
 			"caller":    syntax.EncodeBase64(certificate),
 			"other":     syntax.EncodeBase64(otherCertificate),
@@ -167,12 +172,12 @@ func (s vectorSet) run(t *testing.T, v vector) {
 		chain := []*x509.Certificate{{Raw: s.certificate(t, v.Certificate)}, {Raw: s.certificate(t, "authority")}}
 		request.Connection.VerifiedChains = [][]*x509.Certificate{chain}
 	}
-	verifier, err := NewVerifier(s.Issuer, s.Audience, &source{current: keys}, func() time.Time { return now })
+	verifier, err := NewVerifier(s.Issuer, s.Audience, s.Dimensions, &source{current: keys}, func() time.Time { return now })
 	if err != nil {
 		t.Fatal(err)
 	}
 	claims, err := verifier.Verify(t.Context(), request)
-	if got := reasonOf(t, err); got != v.Reason {
+	if got := reasonOf(t, permitted(claims, err, v.Object)); got != v.Reason {
 		t.Errorf("%s: got %q, want %q", v.Name, got, v.Reason)
 		return
 	}

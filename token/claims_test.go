@@ -37,6 +37,7 @@ func TestClaimsAccepted(t *testing.T) {
 		"shortest lifetime":   func(c *Claims) { c.Expires = c.IssuedAt + 1 },
 		"longest bound":       func(c *Claims) { c.CertificateThumbprint, c.Expires = thumbprint(), c.IssuedAt+300 },
 		"longest without cnf": func(c *Claims) { c.Expires = c.IssuedAt + 60 },
+		"restricted":          func(c *Claims) { c.Only = []Rule{{"example.name": {Equals: []string{"a"}}}} },
 	}
 	for name, change := range cases {
 		claims := validClaims()
@@ -99,6 +100,22 @@ func TestClaimsRefused(t *testing.T) {
 		"long thumbprint":      {"x5t#S384", func(c *Claims) { c.CertificateThumbprint = thumbprint() + "A" }},
 		"padded thumbprint":    {"x5t#S384", func(c *Claims) { c.CertificateThumbprint = thumbprint()[:63] + "=" }},
 		"broken thumbprint":    {"x5t#S384", func(c *Claims) { c.CertificateThumbprint = thumbprint()[:63] + "\n" }},
+	}
+	rules := map[string][]Rule{
+		"no rule":              {},
+		"rule with no name":    {{}},
+		"second rule empty":    {{"example.name": {Equals: []string{"a"}}}, {}},
+		"name with a space":    {{marker + " ": {Equals: []string{"a"}}}},
+		"matcher with nothing": {{"example.name": {}}},
+		"empty list":           {{"example.name": {Equals: []string{}, Prefix: []string{marker}}}},
+		"empty value":          {{"example.name": {Equals: []string{marker, ""}}}},
+		"empty prefix":         {{"example.name": {Prefix: []string{""}}}},
+	}
+	for name, only := range rules {
+		others[name] = struct {
+			claim  string
+			change func(*Claims)
+		}{"only", func(c *Claims) { c.Only = only }}
 	}
 	for name, other := range others {
 		claims := validClaims()

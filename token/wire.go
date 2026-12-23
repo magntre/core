@@ -22,6 +22,7 @@ type payload struct {
 	Expires      *int64         `json:"exp"`
 	ID           string         `json:"jti"`
 	Confirmation jsontext.Value `json:"cnf,omitzero"`
+	Only         jsontext.Value `json:"only,omitzero"`
 }
 
 type confirmation struct {
@@ -46,6 +47,13 @@ func payloadOf(c Claims) (payload, error) {
 		}
 		p.Confirmation = encoded
 	}
+	if c.Only != nil {
+		encoded, err := json.Marshal(c.Only)
+		if err != nil {
+			return payload{}, fmt.Errorf("token: encoding: %w", err)
+		}
+		p.Only = encoded
+	}
 	return p, nil
 }
 
@@ -62,15 +70,30 @@ func (p payload) claims() (Claims, bool) {
 		return c, false
 	}
 	c.IssuedAt, c.Expires = *p.IssuedAt, *p.Expires
+	bound := p.confirm(&c)
+	restricted := p.restrict(&c)
+	return c, bound && restricted
+}
+
+func (p payload) confirm(c *Claims) bool {
 	if p.Confirmation == nil {
-		return c, true
+		return true
 	}
 	var bound confirmation
 	if p.Confirmation.Kind() != jsontext.KindBeginObject ||
 		json.Unmarshal(p.Confirmation, &bound, json.RejectUnknownMembers(true)) != nil ||
 		bound.CertificateThumbprint == "" {
-		return c, false
+		return false
 	}
 	c.CertificateThumbprint = bound.CertificateThumbprint
-	return c, true
+	return true
+}
+
+func (p payload) restrict(c *Claims) bool {
+	if p.Only == nil {
+		return true
+	}
+	rules, ok := parseRules(p.Only)
+	c.Only = rules
+	return ok
 }

@@ -17,14 +17,18 @@ const (
 	ReasonWrongAudience     Reason = "WRONG_AUDIENCE"
 	ReasonBindingMismatch   Reason = "BINDING_MISMATCH"
 	ReasonMethodNotListed   Reason = "METHOD_NOT_LISTED"
+
+	ReasonRestrictionNotEnforced Reason = "RESTRICTION_NOT_ENFORCED"
+	ReasonRestricted             Reason = "RESTRICTED"
 )
 
 type Refusal struct {
-	Reason   Reason
-	Subject  string
-	ID       string
-	IssuedAt int64
-	Expires  int64
+	Reason     Reason
+	Subject    string
+	ID         string
+	IssuedAt   int64
+	Expires    int64
+	Dimensions []string
 }
 
 func (r *Refusal) Error() string {

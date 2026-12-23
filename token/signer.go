@@ -17,13 +17,16 @@ const (
 	tokenType     = "magntre+jwt"
 	maxTokenBytes = 8192
 	idBytes       = 16
+
+	restrictedTokenType = "magntre-restricted+jwt"
 )
 
 var ErrTooLarge = fmt.Errorf("token: over %d bytes", maxTokenBytes)
 
 type Signer struct {
-	sign   func([]byte) ([]byte, error)
-	header string
+	sign             func([]byte) ([]byte, error)
+	header           string
+	restrictedHeader string
 }
 
 func NewSigner(key crypto.Signer) (*Signer, error) {
@@ -38,10 +41,14 @@ func NewSigner(key crypto.Signer) (*Signer, error) {
 	if err != nil {
 		return nil, err
 	}
+	restricted, err := encodePart(header{Algorithm: algorithm, KeyID: KeyID(public), Type: restrictedTokenType})
+	if err != nil {
+		return nil, err
+	}
 	sign := func(message []byte) ([]byte, error) {
 		return key.Sign(rand.Reader, message, &mldsa.Options{})
 	}
-	return &Signer{sign: sign, header: encoded}, nil
+	return &Signer{sign: sign, header: encoded, restrictedHeader: restricted}, nil
 }
 
 func (s *Signer) Sign(claims Claims) (Token, string, error) {
@@ -60,7 +67,11 @@ func (s *Signer) Sign(claims Claims) (Token, string, error) {
 	if err != nil {
 		return Token{}, "", err
 	}
-	input := s.header + "." + body
+	head := s.header
+	if claims.Only != nil {
+		head = s.restrictedHeader
+	}
+	input := head + "." + body
 	if len(input)+1+encodedLength(mldsa.MLDSA87SignatureSize) > maxTokenBytes {
 		return Token{}, "", ErrTooLarge
 	}
