@@ -11,7 +11,8 @@ the Compose plugin.
 `compose.yaml`, building its image first when a pin has changed. The repository
 is mounted read-write at `/work`, except `.git`, `.github`, `compose.yaml`,
 `dev`, `tools`, `.claude` and `.review`, which are read-only because the host
-runs or trusts them.
+runs or trusts them. `./dev` reads no `.env` file, so that code in a container
+cannot write one that chooses what the next run mounts.
 
 ## Generated code
 
@@ -83,7 +84,17 @@ comparison above and runs `./dev check`. `scan` is the vulnerability scan, which
 runs beside it. A run stays within two minutes. A change that adds noticeable
 time says why in its pull request.
 
+`build` keeps the downloaded modules and compiled packages between runs.
+`MAGNTRE_GO_MOD_DIR` and `MAGNTRE_GO_BUILD_DIR` name the directories on the
+runner; unset, as on your machine, Docker volumes are used. The cache key is
+made from `go.sum` and `tools/Dockerfile`. Only a run on `main` saves a cache,
+so a pull request that changes either file starts without one, and a run passes
+without one. A restored cache is trusted as it is. To throw one away, change
+`v1` in the key in `.github/workflows/ci.yml`, or delete it with
+`gh cache delete`.
+
 ## Testing
 
 Unit tests first. A test that starts a process or opens a socket is only for
-what nothing else can show.
+what nothing else can show. `./dev check` runs every test each time and reuses
+no earlier result, because a test can depend on the clock or on random input.

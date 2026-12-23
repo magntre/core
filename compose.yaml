@@ -14,8 +14,8 @@ services:
       - ./tools:/work/tools:ro
       - ./.claude:/work/.claude:ro
       - ./.review:/work/.review:ro
-      - go-mod:/go/pkg/mod
-      - go-build:/root/.cache/go-build
+      - ${MAGNTRE_GO_MOD_DIR:-go-mod}:/go/pkg/mod
+      - ${MAGNTRE_GO_BUILD_DIR:-go-build}:/root/.cache/go-build
     environment:
       GOTOOLCHAIN: local
       GOWORK: "off"
