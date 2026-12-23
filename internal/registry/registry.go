@@ -22,16 +22,22 @@ type Scope struct {
 	Methods []string
 }
 
+type Dimension struct {
+	Name    string
+	Methods []string
+}
+
 type Change struct {
-	Scope   string
+	Name    string
 	Added   []string
 	Removed []string
 }
 
 type Registration struct {
-	First   bool
-	Changes []Change
-	Ignored []string
+	First      bool
+	Scopes     []Change
+	Dimensions []Change
+	Ignored    []string
 }
 
 type Answer int
@@ -44,12 +50,17 @@ const (
 
 type methodSets map[string]map[string]bool
 
+type declared struct {
+	scopes     methodSets
+	dimensions methodSets
+}
+
 type slot struct {
 	registrar   string
 	credentials map[string]bool
 	listed      map[string]bool
 	marked      map[string]bool
-	current     atomic.Pointer[methodSets]
+	current     atomic.Pointer[declared]
 }
 
 type table map[string]*slot
@@ -111,25 +122,30 @@ func set(values []string) map[string]bool {
 	return members
 }
 
-func (r *Registry) Register(caller, target string, scopes []Scope) (Registration, error) {
+func (r *Registry) Register(caller, target string, scopes []Scope, dimensions []Dimension) (Registration, error) {
 	r.writing.Lock()
 	defer r.writing.Unlock()
 	slot, found := (*r.targets.Load())[target]
 	if !found || slot.registrar != caller {
 		return Registration{}, &Refusal{Reason: ReasonNotRegistrar}
 	}
-	next, ignored, err := slot.read(scopes)
+	held, ignored, err := slot.read(scopes)
+	if err != nil {
+		return Registration{}, err
+	}
+	enforced, err := readDimensions(dimensions)
 	if err != nil {
 		return Registration{}, err
 	}
 	registration := Registration{Ignored: ignored}
-	var previous methodSets
-	if replaced := slot.current.Swap(&next); replaced != nil {
+	var previous declared
+	if replaced := slot.current.Swap(&declared{scopes: held, dimensions: enforced}); replaced != nil {
 		previous = *replaced
 	} else {
 		registration.First = true
 	}
-	registration.Changes = changes(previous, next)
+	registration.Scopes = changes(previous.scopes, held)
+	registration.Dimensions = changes(previous.dimensions, enforced)
 	return registration, nil
 }
 
@@ -170,12 +186,31 @@ func (s *slot) read(scopes []Scope) (methodSets, []string, error) {
 	return listed, ignored, nil
 }
 
+func readDimensions(dimensions []Dimension) (methodSets, error) {
+	enforced := methodSets{}
+	for i, dimension := range dimensions {
+		if !syntax.IsIdentity(dimension.Name) {
+			return nil, &Refusal{Reason: ReasonMalformedDimensionName, Position: i}
+		}
+		if _, named := enforced[dimension.Name]; named {
+			return nil, &Refusal{Reason: ReasonDimensionNamedTwice, Dimension: dimension.Name}
+		}
+		for j, method := range dimension.Methods {
+			if !syntax.IsMethodPath(method) {
+				return nil, &Refusal{Reason: ReasonMalformedMethod, Dimension: dimension.Name, Position: j}
+			}
+		}
+		enforced[dimension.Name] = set(dimension.Methods)
+	}
+	return enforced, nil
+}
+
 func changes(previous, next methodSets) []Change {
 	names := slices.AppendSeq(slices.Collect(maps.Keys(previous)), maps.Keys(next))
 	slices.Sort(names)
 	var changed []Change
 	for _, name := range slices.Compact(names) {
-		change := Change{Scope: name, Added: without(next[name], previous[name]), Removed: without(previous[name], next[name])}
+		change := Change{Name: name, Added: without(next[name], previous[name]), Removed: without(previous[name], next[name])}
 		if len(change.Added) > 0 || len(change.Removed) > 0 {
 			changed = append(changed, change)
 		}
@@ -204,7 +239,7 @@ func (r *Registry) Check(target string, scopes, methods []string) (Answer, int) 
 		return Unregistered, 0
 	}
 	for i, method := range methods {
-		if !slices.ContainsFunc(scopes, func(scope string) bool { return (*current)[scope][method] }) {
+		if !slices.ContainsFunc(scopes, func(scope string) bool { return current.scopes[scope][method] }) {
 			return NotHeld, i
 		}
 	}
@@ -222,7 +257,7 @@ func (r *Registry) Methods(target string, scopes []string) []string {
 	}
 	held := map[string]bool{}
 	for _, scope := range scopes {
-		maps.Copy(held, (*current)[scope])
+		maps.Copy(held, current.scopes[scope])
 	}
 	return slices.Sorted(maps.Keys(held))
 }

@@ -49,7 +49,8 @@ moves to another scope is no longer covered, and the log says that it moved.
 
 ## Registration
 
-A target tells the running core which methods each of its scopes holds
+A target tells the running core which methods each of its scopes holds, and
+which of its methods enforce which dimensions of a restriction
 ([`Register`](../spec/api.md#register)), authenticating as the caller that
 `registeredBy` names. That caller needs no grant. The core keeps this in memory
 only, so after a restart, or a [reload](#reloading) that drops a registration,
@@ -146,9 +147,9 @@ library, which are plain text:
   certificate caller, when its certificate expires;
 - each answered `List`: the caller and the number of targets;
 - the first registration of each target since the core started or a reload
-  dropped its registration, each scope that a registration changes, with the
-  methods added and removed, and, at every registration that has any, the scope
-  names that the file does not list;
+  dropped its registration, each scope and each dimension that a registration
+  changes, with the methods added and removed, and, at every registration that
+  has any, the scope names that the file does not list;
 - each refusal with its reason. Refused credentials and failed handshakes,
   which anyone can cause, are limited to 10 lines a second for each reason, and
   a later line of that reason says how many were left out.

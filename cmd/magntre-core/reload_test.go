@@ -89,7 +89,7 @@ func readyToReload(t *testing.T) reloadable {
 		t.Fatal(err)
 	}
 	targets := registry.New(loaded.Declarations())
-	if _, err := targets.Register("registrar", "records", []registry.Scope{{Name: "reading", Methods: []string{reading}}}); err != nil {
+	if _, err := targets.Register("registrar", "records", []registry.Scope{{Name: "reading", Methods: []string{reading}}}, nil); err != nil {
 		t.Fatal(err)
 	}
 	log := &strings.Builder{}

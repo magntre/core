@@ -217,6 +217,7 @@ type RegisterRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Target        string                 `protobuf:"bytes,1,opt,name=target,proto3" json:"target,omitempty"`
 	Scopes        []*Scope               `protobuf:"bytes,2,rep,name=scopes,proto3" json:"scopes,omitempty"`
+	Dimensions    []*Dimension           `protobuf:"bytes,3,rep,name=dimensions,proto3" json:"dimensions,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -261,6 +262,13 @@ func (x *RegisterRequest) GetTarget() string {
 func (x *RegisterRequest) GetScopes() []*Scope {
 	if x != nil {
 		return x.Scopes
+	}
+	return nil
+}
+
+func (x *RegisterRequest) GetDimensions() []*Dimension {
+	if x != nil {
+		return x.Dimensions
 	}
 	return nil
 }
@@ -317,6 +325,58 @@ func (x *Scope) GetMethods() []string {
 	return nil
 }
 
+type Dimension struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Methods       []string               `protobuf:"bytes,2,rep,name=methods,proto3" json:"methods,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Dimension) Reset() {
+	*x = Dimension{}
+	mi := &file_magntre_platform_v1_registry_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Dimension) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Dimension) ProtoMessage() {}
+
+func (x *Dimension) ProtoReflect() protoreflect.Message {
+	mi := &file_magntre_platform_v1_registry_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Dimension.ProtoReflect.Descriptor instead.
+func (*Dimension) Descriptor() ([]byte, []int) {
+	return file_magntre_platform_v1_registry_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *Dimension) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *Dimension) GetMethods() []string {
+	if x != nil {
+		return x.Methods
+	}
+	return nil
+}
+
 type RegisterResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	IgnoredScopes []string               `protobuf:"bytes,1,rep,name=ignored_scopes,json=ignoredScopes,proto3" json:"ignored_scopes,omitempty"`
@@ -326,7 +386,7 @@ type RegisterResponse struct {
 
 func (x *RegisterResponse) Reset() {
 	*x = RegisterResponse{}
-	mi := &file_magntre_platform_v1_registry_proto_msgTypes[6]
+	mi := &file_magntre_platform_v1_registry_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -338,7 +398,7 @@ func (x *RegisterResponse) String() string {
 func (*RegisterResponse) ProtoMessage() {}
 
 func (x *RegisterResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_magntre_platform_v1_registry_proto_msgTypes[6]
+	mi := &file_magntre_platform_v1_registry_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -351,7 +411,7 @@ func (x *RegisterResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RegisterResponse.ProtoReflect.Descriptor instead.
 func (*RegisterResponse) Descriptor() ([]byte, []int) {
-	return file_magntre_platform_v1_registry_proto_rawDescGZIP(), []int{6}
+	return file_magntre_platform_v1_registry_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *RegisterResponse) GetIgnoredScopes() []string {
@@ -375,11 +435,17 @@ const file_magntre_platform_v1_registry_proto_rawDesc = "" +
 	"\x06grants\x18\x03 \x03(\v2\x1a.magntre.platform.v1.GrantR\x06grants\";\n" +
 	"\x05Grant\x12\x18\n" +
 	"\atenants\x18\x01 \x03(\tR\atenants\x12\x18\n" +
-	"\amethods\x18\x02 \x03(\tR\amethods\"]\n" +
+	"\amethods\x18\x02 \x03(\tR\amethods\"\x9d\x01\n" +
 	"\x0fRegisterRequest\x12\x16\n" +
 	"\x06target\x18\x01 \x01(\tR\x06target\x122\n" +
-	"\x06scopes\x18\x02 \x03(\v2\x1a.magntre.platform.v1.ScopeR\x06scopes\"5\n" +
+	"\x06scopes\x18\x02 \x03(\v2\x1a.magntre.platform.v1.ScopeR\x06scopes\x12>\n" +
+	"\n" +
+	"dimensions\x18\x03 \x03(\v2\x1e.magntre.platform.v1.DimensionR\n" +
+	"dimensions\"5\n" +
 	"\x05Scope\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x18\n" +
+	"\amethods\x18\x02 \x03(\tR\amethods\"9\n" +
+	"\tDimension\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x18\n" +
 	"\amethods\x18\x02 \x03(\tR\amethods\"9\n" +
 	"\x10RegisterResponse\x12%\n" +
@@ -400,7 +466,7 @@ func file_magntre_platform_v1_registry_proto_rawDescGZIP() []byte {
 	return file_magntre_platform_v1_registry_proto_rawDescData
 }
 
-var file_magntre_platform_v1_registry_proto_msgTypes = make([]protoimpl.MessageInfo, 7)
+var file_magntre_platform_v1_registry_proto_msgTypes = make([]protoimpl.MessageInfo, 8)
 var file_magntre_platform_v1_registry_proto_goTypes = []any{
 	(*ListRequest)(nil),      // 0: magntre.platform.v1.ListRequest
 	(*ListResponse)(nil),     // 1: magntre.platform.v1.ListResponse
@@ -408,21 +474,23 @@ var file_magntre_platform_v1_registry_proto_goTypes = []any{
 	(*Grant)(nil),            // 3: magntre.platform.v1.Grant
 	(*RegisterRequest)(nil),  // 4: magntre.platform.v1.RegisterRequest
 	(*Scope)(nil),            // 5: magntre.platform.v1.Scope
-	(*RegisterResponse)(nil), // 6: magntre.platform.v1.RegisterResponse
+	(*Dimension)(nil),        // 6: magntre.platform.v1.Dimension
+	(*RegisterResponse)(nil), // 7: magntre.platform.v1.RegisterResponse
 }
 var file_magntre_platform_v1_registry_proto_depIdxs = []int32{
 	2, // 0: magntre.platform.v1.ListResponse.targets:type_name -> magntre.platform.v1.Target
 	3, // 1: magntre.platform.v1.Target.grants:type_name -> magntre.platform.v1.Grant
 	5, // 2: magntre.platform.v1.RegisterRequest.scopes:type_name -> magntre.platform.v1.Scope
-	0, // 3: magntre.platform.v1.RegistryService.List:input_type -> magntre.platform.v1.ListRequest
-	4, // 4: magntre.platform.v1.RegistryService.Register:input_type -> magntre.platform.v1.RegisterRequest
-	1, // 5: magntre.platform.v1.RegistryService.List:output_type -> magntre.platform.v1.ListResponse
-	6, // 6: magntre.platform.v1.RegistryService.Register:output_type -> magntre.platform.v1.RegisterResponse
-	5, // [5:7] is the sub-list for method output_type
-	3, // [3:5] is the sub-list for method input_type
-	3, // [3:3] is the sub-list for extension type_name
-	3, // [3:3] is the sub-list for extension extendee
-	0, // [0:3] is the sub-list for field type_name
+	6, // 3: magntre.platform.v1.RegisterRequest.dimensions:type_name -> magntre.platform.v1.Dimension
+	0, // 4: magntre.platform.v1.RegistryService.List:input_type -> magntre.platform.v1.ListRequest
+	4, // 5: magntre.platform.v1.RegistryService.Register:input_type -> magntre.platform.v1.RegisterRequest
+	1, // 6: magntre.platform.v1.RegistryService.List:output_type -> magntre.platform.v1.ListResponse
+	7, // 7: magntre.platform.v1.RegistryService.Register:output_type -> magntre.platform.v1.RegisterResponse
+	6, // [6:8] is the sub-list for method output_type
+	4, // [4:6] is the sub-list for method input_type
+	4, // [4:4] is the sub-list for extension type_name
+	4, // [4:4] is the sub-list for extension extendee
+	0, // [0:4] is the sub-list for field type_name
 }
 
 func init() { file_magntre_platform_v1_registry_proto_init() }
@@ -436,7 +504,7 @@ func file_magntre_platform_v1_registry_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_magntre_platform_v1_registry_proto_rawDesc), len(file_magntre_platform_v1_registry_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   7,
+			NumMessages:   8,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
