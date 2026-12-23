@@ -18,7 +18,7 @@ license that is not approved, a direct module without a reason and any
 | Module | Version | License | Reason |
 |---|---|---|---|
 | golang.org/x/mod | v0.44.0 | BSD-3-Clause | |
-| golang.org/x/net | v0.65.0 | BSD-3-Clause | |
+| golang.org/x/net | v0.65.0 | BSD-3-Clause | limits how many connections the server holds |
 | golang.org/x/sync | v0.25.0 | BSD-3-Clause | |
 | golang.org/x/sys | v0.51.0 | BSD-3-Clause | |
 | golang.org/x/telemetry | v0.0.0-20261209163622-71384a4e5764 | BSD-3-Clause | |

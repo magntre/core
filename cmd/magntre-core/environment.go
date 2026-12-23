@@ -3,6 +3,7 @@ package main
 import (
 	"crypto/fips140"
 	"errors"
+	"net"
 	"os"
 	"strings"
 )
@@ -10,10 +11,11 @@ import (
 type process struct {
 	getenv func(string) string
 	fips   bool
+	listen func(network, address string) (net.Listener, error)
 }
 
 func host() process {
-	return process{getenv: os.Getenv, fips: fips140.Enabled()}
+	return process{getenv: os.Getenv, fips: fips140.Enabled(), listen: net.Listen}
 }
 
 func refuseProcess(running process) error {
