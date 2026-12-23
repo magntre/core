@@ -1,6 +1,6 @@
 # 0003: Callers, the core's API and the operator's configuration
 
-Status: accepted (2026-12-23)
+Status: accepted (2026-12-23), partly superseded by 0008 (a target's methods come from its registration, grants name scopes, and the marks count within a target)
 
 ## Context
 
