@@ -2,11 +2,11 @@ package policy
 
 import (
 	"bytes"
-	"crypto/mldsa"
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
 
+	"github.com/magntre/core/internal/certs"
 	"github.com/magntre/core/internal/syntax"
 )
 
@@ -21,14 +21,13 @@ func CertificateThumbprint(data []byte) (string, error) {
 	if err != nil {
 		return "", errors.New("not a certificate")
 	}
-	if certificate.IsCA {
-		return "", errors.New("this is a CA certificate, not the certificate of a caller")
+	if err := certs.CheckCaller(certificate); err != nil {
+		return "", err
 	}
-	key, ok := certificate.PublicKey.(*mldsa.PublicKey)
-	if !ok || key.Parameters() != mldsa.MLDSA87() {
-		return "", errors.New("the certificate's key is not ML-DSA-87")
+	if err := certs.CheckChain([]*x509.Certificate{certificate}); err != nil {
+		return "", err
 	}
-	return syntax.SHA384(certificate.Raw), nil
+	return certs.Thumbprint(certificate), nil
 }
 
 func SecretDigest(secret string) (string, error) {

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/magntre/core/internal/certs"
 	"github.com/magntre/core/internal/syntax"
 )
 
@@ -111,7 +112,7 @@ func (v *Verifier) checkClaims(body []byte, request Request) (Claims, error) {
 		reason = ReasonWrongIssuer
 	case claims.Audience != v.audience:
 		reason = ReasonWrongAudience
-	case claims.CertificateThumbprint != "" && claims.CertificateThumbprint != verifiedThumbprint(request.Connection):
+	case claims.CertificateThumbprint != "" && claims.CertificateThumbprint != certs.VerifiedThumbprint(request.Connection):
 		reason = ReasonBindingMismatch
 	case !slices.Contains(claims.Methods, request.Method):
 		reason = ReasonMethodNotListed
@@ -150,12 +151,4 @@ func headerKeyID(encoded []byte) (string, bool) {
 		return "", false
 	}
 	return h.KeyID, h.Algorithm == algorithm && h.Type == tokenType && h.KeyID != ""
-}
-
-func verifiedThumbprint(connection tls.ConnectionState) string {
-	chains := connection.VerifiedChains
-	if len(chains) == 0 || len(chains[0]) == 0 {
-		return ""
-	}
-	return syntax.SHA384(chains[0][0].Raw)
 }
