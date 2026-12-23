@@ -43,6 +43,7 @@ func TestRunRefusesWithoutEchoingArguments(t *testing.T) {
 		"unknown command":            {"unexpected-input"},
 		"check without a file":       {"check"},
 		"check with too much":        {"check", "a", "unexpected-input"},
+		"reload with too much":       {"reload", "a", "unexpected-input"},
 		"a certificate as argument":  {"thumbprint", "unexpected-input"},
 		"a secret given as argument": {"secret-digest", "unexpected-input"},
 	} {

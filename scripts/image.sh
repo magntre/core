@@ -67,12 +67,17 @@ if ! printf '%s\n' "$answer" | grep -qF 'Cipher is TLS_AES_256_GCM_SHA384'; then
   exit 1
 fi
 
-docker kill --signal HUP "$core" >/dev/null
+answer=$(docker exec "$core" /magntre-core reload)
+digest=$(printf '%s\n' "$answer" | sed -n 's/.* with sha384 \([0-9a-f]\{96\}\):.*/\1/p')
+if [ -z "$digest" ]; then
+  printf 'reload in the image did not name the file it checked:\n%s\n' "$answer" >&2
+  exit 1
+fi
 attempts=0
-until docker logs "$core" 2>&1 | grep -qF '"msg":"configuration reloaded"'; do
+until docker logs "$core" 2>&1 | grep -F '"msg":"configuration reloaded"' | grep -qF "\"sha384\":\"$digest\""; do
   attempts=$((attempts + 1))
   if [ "$attempts" -eq 10 ]; then
-    echo 'the image did not reload its configuration on SIGHUP' >&2
+    echo 'the image did not apply the file that reload checked' >&2
     exit 1
   fi
   sleep 1

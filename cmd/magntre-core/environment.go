@@ -15,10 +15,36 @@ type process struct {
 	listen func(network, address string) (net.Listener, error)
 	notify func(chan<- os.Signal, ...os.Signal)
 	ignore func(chan<- os.Signal)
+
+	processes string
+	user      int
+	find      func(pid int) (handle, error)
+}
+
+type handle interface {
+	Signal(os.Signal) error
+	Release() error
 }
 
 func host() process {
-	return process{getenv: os.Getenv, fips: fips140.Enabled(), listen: net.Listen, notify: signal.Notify, ignore: signal.Stop}
+	return process{
+		getenv:    os.Getenv,
+		fips:      fips140.Enabled(),
+		listen:    net.Listen,
+		notify:    signal.Notify,
+		ignore:    signal.Stop,
+		processes: "/proc",
+		user:      os.Geteuid(),
+		find:      findProcess,
+	}
+}
+
+func findProcess(pid int) (handle, error) {
+	found, err := os.FindProcess(pid)
+	if err != nil {
+		return nil, err
+	}
+	return found, nil
 }
 
 func refuseProcess(running process) error {
