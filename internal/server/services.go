@@ -77,7 +77,11 @@ func (s *registryService) Register(ctx context.Context, request *platformv1.Regi
 	for _, scope := range request.GetScopes() {
 		scopes = append(scopes, registry.Scope{Name: scope.GetName(), Methods: scope.GetMethods()})
 	}
-	registration, err := s.registry.Register(identity.Caller.Name(), request.GetTarget(), scopes)
+	var dimensions []registry.Dimension
+	for _, dimension := range request.GetDimensions() {
+		dimensions = append(dimensions, registry.Dimension{Name: dimension.GetName(), Methods: dimension.GetMethods()})
+	}
+	registration, err := s.registry.Register(identity.Caller.Name(), request.GetTarget(), scopes, dimensions)
 	if err != nil {
 		return nil, s.refused(identity, request.GetTarget(), err)
 	}

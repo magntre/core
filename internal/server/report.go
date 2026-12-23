@@ -136,14 +136,19 @@ func (r *Reporter) registered(identity authn.Identity, target string, registrati
 	if registration.First {
 		r.write(slog.LevelInfo, "target registered", caller, named)
 	}
-	for _, change := range registration.Changes {
-		r.write(slog.LevelInfo, "scope changed", caller, named,
-			slog.String("scope", change.Scope),
-			slog.Any("added", change.Added),
-			slog.Any("removed", change.Removed))
-	}
+	r.changed("scope", caller, named, registration.Scopes)
+	r.changed("dimension", caller, named, registration.Dimensions)
 	if len(registration.Ignored) > 0 {
 		r.write(slog.LevelWarn, "scopes ignored", caller, named, slog.Any("scopes", registration.Ignored))
+	}
+}
+
+func (r *Reporter) changed(kind string, caller, target slog.Attr, changes []registry.Change) {
+	for _, change := range changes {
+		r.write(slog.LevelInfo, kind+" changed", caller, target,
+			slog.String(kind, change.Name),
+			slog.Any("added", change.Added),
+			slog.Any("removed", change.Removed))
 	}
 }
 

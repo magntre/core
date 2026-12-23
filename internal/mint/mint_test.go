@@ -104,7 +104,7 @@ func registered(t *testing.T) *registry.Registry {
 	t.Helper()
 	targets := registry.New(configuration(t).Declarations())
 	scopes := []registry.Scope{{Name: "read", Methods: []string{get}}, {Name: "write", Methods: []string{put}}, {Name: "browse", Methods: []string{list}}}
-	if _, err := targets.Register("bound", "records", scopes); err != nil {
+	if _, err := targets.Register("bound", "records", scopes, nil); err != nil {
 		t.Fatal(err)
 	}
 	return targets

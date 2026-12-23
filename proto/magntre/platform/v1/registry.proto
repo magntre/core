@@ -29,9 +29,15 @@ message Grant {
 message RegisterRequest {
   string target = 1;
   repeated Scope scopes = 2;
+  repeated Dimension dimensions = 3;
 }
 
 message Scope {
+  string name = 1;
+  repeated string methods = 2;
+}
+
+message Dimension {
   string name = 1;
   repeated string methods = 2;
 }

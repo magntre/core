@@ -41,7 +41,7 @@ type Minter interface {
 }
 
 type Registry interface {
-	Register(caller, target string, scopes []registry.Scope) (registry.Registration, error)
+	Register(caller, target string, scopes []registry.Scope, dimensions []registry.Dimension) (registry.Registration, error)
 	Methods(target string, scopes []string) []string
 }
 

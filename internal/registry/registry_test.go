@@ -31,7 +31,7 @@ func scope(name string, methods ...string) registry.Scope {
 
 func register(t *testing.T, held *registry.Registry, scopes ...registry.Scope) registry.Registration {
 	t.Helper()
-	registration, err := held.Register("records-service", "records", scopes)
+	registration, err := held.Register("records-service", "records", scopes, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,13 +53,91 @@ func TestOnlyTheNamedCallerRegistersATarget(t *testing.T) {
 		{"records-service", "vault"},
 		{"", "records"},
 	} {
-		_, err := held.Register(asked.caller, asked.target, []registry.Scope{scope("read", get)})
+		_, err := held.Register(asked.caller, asked.target, []registry.Scope{scope("read", get)}, nil)
 		refusal, refused := errors.AsType[*registry.Refusal](err)
 		if !refused || refusal.Reason != registry.ReasonNotRegistrar {
 			t.Errorf("Register(%q, %q) = %v, want %s", asked.caller, asked.target, err, registry.ReasonNotRegistrar)
 		}
 	}
 	check(t, held, []string{"read"}, []string{get}, registry.Unregistered, 0)
+}
+
+func dimension(name string, methods ...string) registry.Dimension {
+	return registry.Dimension{Name: name, Methods: methods}
+}
+
+func TestARefusedDimensionChangesNothing(t *testing.T) {
+	for name, refused := range map[string]struct {
+		dimensions []registry.Dimension
+		want       registry.Refusal
+		message    string
+	}{
+		"a malformed name": {
+			[]registry.Dimension{dimension("example.kind", put), dimension("two words")},
+			registry.Refusal{Reason: registry.ReasonMalformedDimensionName, Position: 1},
+			"MALFORMED_DIMENSION_NAME, dimensions[1]",
+		},
+		"named twice": {
+			[]registry.Dimension{dimension("example.kind"), dimension("example.kind", put)},
+			registry.Refusal{Reason: registry.ReasonDimensionNamedTwice, Dimension: "example.kind"},
+			"DIMENSION_NAMED_TWICE, dimension example.kind",
+		},
+		"a malformed method path": {
+			[]registry.Dimension{dimension("example.kind", put, "Get")},
+			registry.Refusal{Reason: registry.ReasonMalformedMethod, Dimension: "example.kind", Position: 1},
+			"MALFORMED_METHOD, dimension example.kind, methods[1]",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			held := records()
+			scopes, dimensions := []registry.Scope{scope("read", get)}, []registry.Dimension{dimension("example.name", get)}
+			if _, err := held.Register("records-service", "records", scopes, dimensions); err != nil {
+				t.Fatal(err)
+			}
+			_, err := held.Register("records-service", "records", []registry.Scope{scope("read", put)}, refused.dimensions)
+			refusal, found := errors.AsType[*registry.Refusal](err)
+			if !found || *refusal != refused.want || err.Error() != refused.message {
+				t.Fatalf("Register = %v, want %s", err, refused.message)
+			}
+			check(t, held, []string{"read"}, []string{get}, registry.Held, 0)
+			again, err := held.Register("records-service", "records", scopes, dimensions)
+			if err != nil || !reflect.DeepEqual(again, registry.Registration{}) {
+				t.Errorf("what was registered before did not stay: %+v, %v", again, err)
+			}
+		})
+	}
+}
+
+func TestARegistrationSaysWhichDimensionsChanged(t *testing.T) {
+	held := records()
+	declare := func(dimensions ...registry.Dimension) []registry.Change {
+		t.Helper()
+		registration, err := held.Register("records-service", "records", nil, dimensions)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return registration.Dimensions
+	}
+
+	for _, step := range []struct {
+		name string
+		got  []registry.Change
+		want []registry.Change
+	}{
+		{"declared", declare(dimension("example.name", put, get), dimension("example.kind", get)), []registry.Change{
+			{Name: "example.kind", Added: []string{get}},
+			{Name: "example.name", Added: []string{get, put}},
+		}},
+		{"the same again", declare(dimension("example.kind", get), dimension("example.name", get, put, get)), nil},
+		{"one method moved, one dimension left out", declare(dimension("example.name", get, list)), []registry.Change{
+			{Name: "example.kind", Removed: []string{get}},
+			{Name: "example.name", Added: []string{list}, Removed: []string{put}},
+		}},
+	} {
+		if !reflect.DeepEqual(step.got, step.want) {
+			t.Errorf("%s: %+v, want %+v", step.name, step.got, step.want)
+		}
+	}
 }
 
 func TestARefusedRegistrationChangesNothing(t *testing.T) {
@@ -107,7 +185,7 @@ func TestARefusedRegistrationChangesNothing(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			held := records()
 			register(t, held, scope("read", get))
-			_, err := held.Register("records-service", "records", refused.scopes)
+			_, err := held.Register("records-service", "records", refused.scopes, nil)
 			refusal, found := errors.AsType[*registry.Refusal](err)
 			if !found || *refusal != refused.want {
 				t.Fatalf("Register = %v, want %v", err, &refused.want)
@@ -147,17 +225,17 @@ func TestAScopeThatIsNotListedIsIgnoredAndNamed(t *testing.T) {
 func TestARegistrationReplacesTheOneBefore(t *testing.T) {
 	held := records()
 	first := register(t, held, scope("write", put), scope("read", list, get))
-	want := registry.Registration{First: true, Changes: []registry.Change{
-		{Scope: "read", Added: []string{get, list}},
-		{Scope: "write", Added: []string{put}},
+	want := registry.Registration{First: true, Scopes: []registry.Change{
+		{Name: "read", Added: []string{get, list}},
+		{Name: "write", Added: []string{put}},
 	}}
 	if !reflect.DeepEqual(first, want) {
 		t.Errorf("first registration = %+v, want %+v", first, want)
 	}
 	second := register(t, held, scope("read", get, put))
-	want = registry.Registration{Changes: []registry.Change{
-		{Scope: "read", Added: []string{put}, Removed: []string{list}},
-		{Scope: "write", Removed: []string{put}},
+	want = registry.Registration{Scopes: []registry.Change{
+		{Name: "read", Added: []string{put}, Removed: []string{list}},
+		{Name: "write", Removed: []string{put}},
 	}}
 	if !reflect.DeepEqual(second, want) {
 		t.Errorf("second registration = %+v, want %+v", second, want)
@@ -214,7 +292,7 @@ func TestARegistrationIsSeenWhole(t *testing.T) {
 	for _, registered := range []registry.Scope{scope("read", get), scope("write", put)} {
 		running.Go(func() {
 			for range 200 {
-				if _, err := held.Register("records-service", "records", []registry.Scope{registered}); err != nil {
+				if _, err := held.Register("records-service", "records", []registry.Scope{registered}, nil); err != nil {
 					t.Error(err)
 				}
 			}
@@ -300,7 +378,7 @@ func TestANewDeclarationStartsEmptyAndRulesTheNextRegistration(t *testing.T) {
 		"records-service": registry.ReasonNotRegistrar,
 		"archive-service": registry.ReasonMarkedMethodShared,
 	} {
-		_, err := held.Register(caller, "records", []registry.Scope{scope("read", get), scope("write", get)})
+		_, err := held.Register(caller, "records", []registry.Scope{scope("read", get), scope("write", get)}, nil)
 		if refusal, found := errors.AsType[*registry.Refusal](err); !found || refusal.Reason != want {
 			t.Errorf("Register by %s = %v, want %s", caller, err, want)
 		}
@@ -323,7 +401,7 @@ func TestADeclarationLosesNoRegistration(t *testing.T) {
 			}
 		})
 		running.Go(func() {
-			if _, err := held.Register("records-service", "records", []registry.Scope{scope("read", method)}); err != nil {
+			if _, err := held.Register("records-service", "records", []registry.Scope{scope("read", method)}, nil); err != nil {
 				t.Error(err)
 			}
 		})

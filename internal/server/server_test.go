@@ -140,7 +140,7 @@ func start(t *testing.T) *harness {
 	h := startUnregistered(t)
 	for target, registrar := range map[string]string{"records": "binder", "archive": "importer"} {
 		scopes := []registry.Scope{{Name: "reading", Methods: []string{granted}}, {Name: "removing", Methods: []string{other}}}
-		if _, err := h.targets.Register(registrar, target, scopes); err != nil {
+		if _, err := h.targets.Register(registrar, target, scopes, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -447,6 +447,20 @@ func TestATargetRegistersWhatItsScopesHold(t *testing.T) {
 		t.Errorf("after a refused registration: %v", err)
 	}
 
+	declare := func(dimensions ...*platformv1.Dimension) error {
+		request := &platformv1.RegisterRequest{Target: "records", Scopes: []*platformv1.Scope{scope("reading", granted)}, Dimensions: dimensions}
+		_, err := registrar.Register(t.Context(), request)
+		return err
+	}
+	named := &platformv1.Dimension{Name: "example.name", Methods: []string{granted}}
+	if err := declare(named); err != nil {
+		t.Fatal(err)
+	}
+	err = declare(named, named)
+	if status.Code(err) != codes.InvalidArgument || status.Convert(err).Message() != "DIMENSION_NAMED_TWICE, dimension example.name" {
+		t.Errorf("a dimension named twice: %v", err)
+	}
+
 	if _, err := register("records", scope("reading", other)); err != nil {
 		t.Fatal(err)
 	}
@@ -465,6 +479,8 @@ func TestATargetRegistersWhatItsScopesHold(t *testing.T) {
 		`"msg":"target registered","caller":"binder","target":"records"`,
 		`"msg":"scopes ignored","caller":"binder","target":"records","scopes":["later"]`,
 		`"msg":"scope changed","caller":"binder","target":"records","scope":"reading","added":["` + other + `"],"removed":["` + granted + `"]`,
+		`"msg":"dimension changed","caller":"binder","target":"records","dimension":"example.name","added":["` + granted + `"],"removed":null`,
+		`"msg":"dimension changed","caller":"binder","target":"records","dimension":"example.name","added":null,"removed":["` + granted + `"]`,
 	} {
 		if !strings.Contains(logs, want) {
 			t.Errorf("no %s in %s", want, logs)
@@ -474,7 +490,7 @@ func TestATargetRegistersWhatItsScopesHold(t *testing.T) {
 
 type broken struct{ Registry }
 
-func (broken) Register(string, string, []registry.Scope) (registry.Registration, error) {
+func (broken) Register(string, string, []registry.Scope, []registry.Dimension) (registry.Registration, error) {
 	return registry.Registration{}, errors.New("the registry is broken")
 }
 
