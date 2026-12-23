@@ -31,6 +31,7 @@ by its group or others, because whoever can write it can grant anything:
 | `callers[].certificates` | thumbprints of the caller's certificates |
 | `callers[].secrets` | digests of the caller's secrets |
 | `callers[].grants[]` | `target`, `tenants` and `scopes`: each scope for each tenant |
+| `callers[].grants[].only` | optional: the values the grant holds the caller to ([Restrictions](#restrictions)) |
 
 A thumbprint is the SHA-384 of a certificate in DER. A digest is the SHA-384 of
 the 43 characters of a secret. Both are written in base64url without padding.
@@ -46,6 +47,40 @@ credentials were given to one process.
 
 A mark covers what the target puts in a marked scope. A method that the target
 moves to another scope is no longer covered, and the log says that it moved.
+
+## Restrictions
+
+A grant with `only` holds the caller to some values on the methods its scopes
+hold
+([ADR 0010](../architecture/adr/0010-grants-can-hold-a-caller-to-some-values.md)):
+
+    {
+      "target": "records",
+      "tenants": ["tenant-a"],
+      "scopes": ["write"],
+      "only": { "example.name": { "prefix": ["a."], "equals": ["b"] } }
+    }
+
+`only` names one or more *dimensions*. The contract of the target says which
+there are and what each is checked against. A dimension has `equals`, `prefix`
+or both, and a value passes when it is one of `equals` or starts with one of
+`prefix`, byte for byte. There are no wildcards or negation.
+
+- Grant by prefix where you can rather than list values, and end a prefix with
+  the separator of the names: `a` also takes in `ab`.
+- To require two dimensions, put both in one `only`. Two grants that restrict
+  different dimensions allow what passes either.
+- Grants add up. A method that any grant of the caller gives without `only` for
+  that tenant is not restricted, whatever another grant says.
+- The `only` of all grants of one caller for one target and tenant, as the array
+  a token carries in compact JSON, take at most 512 bytes.
+- A token holds one restriction. A caller whose methods are restricted
+  differently asks for them apart.
+- The core mints a restricted token only for methods that the target has
+  registered as enforcing every dimension, and logs a refusal that names the
+  dimension. `check` cannot tell this.
+- The target checks the values. The core sees no request.
+- A grant that you narrow takes effect as tokens minted before expire.
 
 ## Registration
 
@@ -143,8 +178,9 @@ library, which are plain text:
   registration it dropped, and each refused reload, with why;
 - at the start and every day, when each certificate of `server` expires, as a
   warning when that is less than 30 days away;
-- each token it mints: caller, target, tenant, `jti`, lifetime and, for a
-  certificate caller, when its certificate expires;
+- each token it mints: caller, target, tenant, `jti`, lifetime, the dimensions
+  a restricted token is held to and, for a certificate caller, when its
+  certificate expires;
 - each answered `List`: the caller and the number of targets;
 - the first registration of each target since the core started or a reload
   dropped its registration, each scope and each dimension that a registration

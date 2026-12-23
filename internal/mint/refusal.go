@@ -14,18 +14,26 @@ const (
 	ReasonMethodNotGranted    Reason = "METHOD_NOT_GRANTED"
 	ReasonTargetNotRegistered Reason = "TARGET_NOT_REGISTERED"
 	ReasonTokenTooLarge       Reason = "TOKEN_TOO_LARGE"
+
+	ReasonRestrictedDifferently  Reason = "RESTRICTED_DIFFERENTLY"
+	ReasonRestrictionNotEnforced Reason = "RESTRICTION_NOT_ENFORCED"
 )
 
 type Refusal struct {
-	Reason   Reason
-	Position int
+	Reason    Reason
+	Position  int
+	Dimension string
 }
 
 func (r *Refusal) Error() string {
-	if r.Reason == ReasonMalformedMethod || r.Reason == ReasonMethodNotGranted {
+	switch r.Reason {
+	case ReasonMalformedMethod, ReasonMethodNotGranted, ReasonRestrictedDifferently:
 		return fmt.Sprintf("%s, methods[%d]", r.Reason, r.Position)
+	case ReasonRestrictionNotEnforced:
+		return fmt.Sprintf("%s, methods[%d], dimension %s", r.Reason, r.Position, r.Dimension)
+	default:
+		return string(r.Reason)
 	}
-	return string(r.Reason)
 }
 
 func refuse(reason Reason) *Refusal {

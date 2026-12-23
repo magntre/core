@@ -84,21 +84,37 @@ func checkRules(rules []Rule) error {
 	return nil
 }
 
+func ParseRule(object []byte) (Rule, error) {
+	var decoded map[string]map[string][]string
+	if err := json.Unmarshal(object, &decoded); err != nil {
+		return nil, errors.New("token: a rule of only is an object of dimensions, each with lists of values")
+	}
+	rule := Rule{}
+	for dimension, members := range decoded {
+		matcher, ok := parseMatcher(members)
+		if !ok {
+			return nil, errors.New("token: a matcher of only holds equals, prefix or both, each with a value")
+		}
+		rule[dimension] = matcher
+	}
+	if err := checkRules([]Rule{rule}); err != nil {
+		return nil, err
+	}
+	return rule, nil
+}
+
 func parseRules(value jsontext.Value) ([]Rule, bool) {
-	var decoded []map[string]map[string][]string
-	if value.Kind() != jsontext.KindBeginArray || json.Unmarshal(value, &decoded) != nil {
+	var objects []jsontext.Value
+	if value.Kind() != jsontext.KindBeginArray || json.Unmarshal(value, &objects) != nil {
 		return nil, false
 	}
-	rules := make([]Rule, len(decoded))
-	for i, dimensions := range decoded {
-		rules[i] = Rule{}
-		for dimension, members := range dimensions {
-			matcher, ok := parseMatcher(members)
-			if !ok {
-				return nil, false
-			}
-			rules[i][dimension] = matcher
+	rules := make([]Rule, len(objects))
+	for i, object := range objects {
+		rule, err := ParseRule(object)
+		if err != nil {
+			return nil, false
 		}
+		rules[i] = rule
 	}
 	return rules, true
 }

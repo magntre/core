@@ -137,7 +137,10 @@ func TestAMintRefusalLogsOnlyWhatTheConfigurationHolds(t *testing.T) {
 		mint.ReasonTenantNotGranted: {codes.PermissionDenied, true, false},
 		mint.ReasonMethodNotGranted: {codes.PermissionDenied, true, true},
 		mint.ReasonTokenTooLarge:    {codes.InvalidArgument, true, true},
-		mint.ReasonMalformedTarget:  {codes.InvalidArgument, false, false},
+
+		mint.ReasonRestrictedDifferently:  {codes.InvalidArgument, true, true},
+		mint.ReasonRestrictionNotEnforced: {codes.PermissionDenied, true, true},
+		mint.ReasonMalformedTarget:        {codes.InvalidArgument, false, false},
 	} {
 		report, logs, _ := newReporter(t)
 		service := &tokenService{report: report}

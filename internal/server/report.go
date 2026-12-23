@@ -99,6 +99,9 @@ func (r *Reporter) minted(identity authn.Identity, asked mint.Request, minted mi
 		slog.String("jti", minted.ID),
 		slog.Int64("lifetimeSeconds", int64(minted.ExpiresIn/time.Second)),
 	}
+	if len(minted.Dimensions) > 0 {
+		attributes = append(attributes, slog.Any("dimensions", minted.Dimensions))
+	}
 	if !identity.CertificateNotAfter.IsZero() {
 		attributes = append(attributes, slog.Time("certificateExpires", identity.CertificateNotAfter.UTC()))
 	}
@@ -113,7 +116,8 @@ func (r *Reporter) refusedMint(identity authn.Identity, asked mint.Request, refu
 	switch refusal.Reason {
 	case mint.ReasonTenantNotGranted:
 		attributes = append(attributes, slog.String("target", asked.Target))
-	case mint.ReasonMethodNotGranted, mint.ReasonTokenTooLarge, mint.ReasonTargetNotRegistered:
+	case mint.ReasonMethodNotGranted, mint.ReasonTokenTooLarge, mint.ReasonTargetNotRegistered,
+		mint.ReasonRestrictedDifferently, mint.ReasonRestrictionNotEnforced:
 		attributes = append(attributes, slog.String("target", asked.Target), slog.String("tenant", asked.Tenant))
 	}
 	r.write(slog.LevelWarn, "mint refused", attributes...)

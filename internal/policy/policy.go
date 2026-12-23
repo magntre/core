@@ -4,6 +4,7 @@ import (
 	"slices"
 
 	"github.com/magntre/core/internal/registry"
+	"github.com/magntre/core/token"
 )
 
 type Server struct {
@@ -37,10 +38,11 @@ type Target struct {
 type Grant struct {
 	Tenants []string
 	Scopes  []string
+	Only    token.Rule
 }
 
 func (g Grant) clone() Grant {
-	return Grant{Tenants: slices.Clone(g.Tenants), Scopes: slices.Clone(g.Scopes)}
+	return Grant{Tenants: slices.Clone(g.Tenants), Scopes: slices.Clone(g.Scopes), Only: cloneRule(g.Only)}
 }
 
 func cloneGrants(grants []Grant) []Grant {

@@ -14,6 +14,7 @@ import (
 
 	"github.com/magntre/core/internal/registry"
 	"github.com/magntre/core/internal/syntax"
+	"github.com/magntre/core/token"
 )
 
 type document struct {
@@ -45,9 +46,10 @@ type callerEntry struct {
 }
 
 type grant struct {
-	Target  string   `json:"target"`
-	Tenants []string `json:"tenants"`
-	Scopes  []string `json:"scopes"`
+	Target  string         `json:"target"`
+	Tenants []string       `json:"tenants"`
+	Scopes  []string       `json:"scopes"`
+	Only    jsontext.Value `json:"only"`
 }
 
 type mark struct {
@@ -265,6 +267,7 @@ func (c *checker) grant(place string, entry callerEntry, grant grant, caller *Ca
 		c.identity(fmt.Sprintf("%s.tenants[%d]", place, i), tenant)
 	}
 	c.listed(place+".scopes", grant.Scopes)
+	only := c.only(place+".only", grant.Only)
 	target, found := c.targets[grant.Target]
 	if !found {
 		c.refuse(place+".target", "no target has this name")
@@ -281,7 +284,33 @@ func (c *checker) grant(place string, entry callerEntry, grant grant, caller *Ca
 		}
 		granted[grant.Target][scope] = at
 	}
-	caller.hold(grant.Target, target.Address, Grant{Tenants: grant.Tenants, Scopes: grant.Scopes})
+	caller.hold(grant.Target, target.Address, Grant{Tenants: grant.Tenants, Scopes: grant.Scopes, Only: only})
+	if only != nil {
+		c.fits(place+".only", caller, grant.Target, grant.Tenants)
+	}
+}
+
+func (c *checker) only(place string, value jsontext.Value) token.Rule {
+	if value == nil {
+		return nil
+	}
+	rule, err := token.ParseRule(value)
+	if err != nil {
+		c.refuse(place, fmt.Sprintf("must name dimensions of 1 to %d ASCII characters from 0x21 to 0x7E, "+
+			"each with equals, prefix or both, as lists of values that are not empty", syntax.MaxIdentityBytes))
+		return nil
+	}
+	return canonical(rule)
+}
+
+func (c *checker) fits(place string, caller *Caller, target string, tenants []string) {
+	for _, tenant := range tenants {
+		_, encoded, err := Union(restrictions(caller.held[holding{target, tenant}]))
+		if err != nil || len(encoded) > maxRestrictionBytes {
+			c.refuse(place, fmt.Sprintf("the only of one caller for one target and tenant take at most %d bytes", maxRestrictionBytes))
+			return
+		}
+	}
 }
 
 func (c *checker) keptApart(granted map[string]map[string]string) {
