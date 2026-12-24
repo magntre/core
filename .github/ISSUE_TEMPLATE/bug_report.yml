@@ -1,0 +1,34 @@
+name: Bug report
+description: Something does not work as documented
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: >
+        Report a vulnerability [privately](https://github.com/magntre/core/security/advisories/new),
+        not here. Do not paste secrets, tokens, keys or real personal data.
+  - type: textarea
+    attributes:
+      label: What happened
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Steps to reproduce
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Commit or version
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Output or logs
+      description: Remove secrets, tokens and personal data first.
+      render: text

@@ -1,0 +1,18 @@
+name: Feature request
+description: Something the core should do
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: >
+        The core authenticates callers, decides what each may call and for which
+        tenant, mints tokens, publishes the key set and a registry listing, and
+        provides what checks a verifier. Anything else is a plugin.
+  - type: textarea
+    attributes:
+      label: The problem
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: What you propose
