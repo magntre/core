@@ -54,12 +54,14 @@ A grant with `only` holds the caller to some values on the methods its scopes
 hold
 ([ADR 0010](../architecture/adr/0010-grants-can-hold-a-caller-to-some-values.md)):
 
-    {
-      "target": "records",
-      "tenants": ["tenant-a"],
-      "scopes": ["write"],
-      "only": { "example.name": { "prefix": ["a."], "equals": ["b"] } }
-    }
+```json
+{
+  "target": "records",
+  "tenants": ["tenant-a"],
+  "scopes": ["write"],
+  "only": { "example.name": { "prefix": ["a."], "equals": ["b"] } }
+}
+```
 
 `only` names one or more *dimensions*. The contract of the target says which
 there are and what each is checked against. A dimension has `equals`, `prefix`
@@ -116,9 +118,11 @@ these files controls the core.
 
 With OpenSSL 3.5 or later, a private key and its public key are made so:
 
-    (umask 077; openssl genpkey -algorithm ML-DSA-87 \
-        -provparam ml-dsa.output_formats=seed-only -out signing.key)
-    openssl pkey -in signing.key -pubout -out signing.pub
+```sh
+(umask 077; openssl genpkey -algorithm ML-DSA-87 \
+    -provparam ml-dsa.output_formats=seed-only -out signing.key)
+openssl pkey -in signing.key -pubout -out signing.pub
+```
 
 Make each signing key new, use it for nothing else and destroy its private key
 when it is retired. `check` refuses a signing or published key that is the key
@@ -156,7 +160,9 @@ it stop passing within 10 minutes.
 
 ## Running the server
 
-    magntre-core serve <file>
+```sh
+magntre-core serve <file>
+```
 
 `serve` answers [the core API](../spec/api.md) until it gets SIGINT or SIGTERM,
 and then gives the calls in progress 5 seconds. A change of callers, grants or
@@ -205,8 +211,10 @@ grants and targets without stopping
 ([ADR 0009](../architecture/adr/0009-the-configuration-is-read-again-on-a-signal.md)).
 One command sends it, and in a container so does the second line:
 
-    magntre-core reload [file]
-    docker exec <container> /magntre-core reload
+```sh
+magntre-core reload [file]
+docker exec <container> /magntre-core reload
+```
 
 `reload` looks for a running core: a process of the user that runs the command,
 which runs this same program with `serve`. So run it as the user that runs the
@@ -219,8 +227,10 @@ when nothing was sent.
 It works on Linux, and does not find a core whose program was replaced since it
 started. The signal can then be sent in another way:
 
-    kill -HUP <process id>
-    docker kill --signal=HUP <container>
+```sh
+kill -HUP <process id>
+docker kill --signal=HUP <container>
+```
 
 The signal returns nothing, so read the log. `configuration reloaded` says that
 the file was applied, and `configuration refused` that the core kept what it had,
@@ -254,7 +264,9 @@ closes.
 The repository builds an image of the core. None is published, so build it from
 a commit:
 
-    docker build -t magntre-core https://github.com/magntre/core.git#<commit>
+```sh
+docker build -t magntre-core https://github.com/magntre/core.git#<commit>
+```
 
 The image holds the core and its license, runs as the user 65532 and starts
 `serve /etc/magntre-core/config.json`. Mount the configuration and the files it
@@ -262,8 +274,10 @@ names read-only under `/etc/magntre-core/`, as a directory: a configuration file
 mounted alone stays the old one when an editor replaces it, and a reload reads
 that.
 
-    docker run -v <directory>:/etc/magntre-core:ro -p 127.0.0.1:8443:8443 \
-        --log-opt max-size=100m --log-opt max-file=5 magntre-core
+```sh
+docker run -v <directory>:/etc/magntre-core:ro -p 127.0.0.1:8443:8443 \
+    --log-opt max-size=100m --log-opt max-file=5 magntre-core
+```
 
 The process has to be able to read the files, and a private key is readable by
 its owner only: make 65532 the owner of the keys, or run the container with
@@ -273,17 +287,21 @@ publish. The limits on the log keep it from filling the disk.
 
 The other commands run through the image too:
 
-    docker run --rm -v <directory>:/etc/magntre-core:ro magntre-core \
-        check /etc/magntre-core/config.json
-    docker run --rm -i magntre-core secret-digest < secret
+```sh
+docker run --rm -v <directory>:/etc/magntre-core:ro magntre-core \
+    check /etc/magntre-core/config.json
+docker run --rm -i magntre-core secret-digest < secret
+```
 
 ## Commands
 
-    magntre-core serve <file>
-    magntre-core check <file>
-    magntre-core reload [file]
-    magntre-core thumbprint < certificate.pem
-    magntre-core secret-digest < secret
+```sh
+magntre-core serve <file>
+magntre-core check <file>
+magntre-core reload [file]
+magntre-core thumbprint < certificate.pem
+magntre-core secret-digest < secret
+```
 
 `check` reads the file as the core does and prints every problem with its place,
 without repeating a value. A file that does not decode (bad JSON, an unknown or
@@ -307,8 +325,10 @@ certificate must also chain to a CA in `server.callerCAs`.
 
 A secret is 32 random bytes as 43 base64url characters. One way to make it:
 
-    (umask 077; openssl rand -base64 32 | tr '+/' '-_' | tr -d '=' > secret)
-    magntre-core secret-digest < secret
+```sh
+(umask 077; openssl rand -base64 32 | tr '+/' '-_' | tr -d '=' > secret)
+magntre-core secret-digest < secret
+```
 
 Give the secret to the caller, put only the digest in the file and delete your
 copy. The caller sends it as `authorization: Secret <secret>`. A guessed secret
