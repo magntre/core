@@ -50,8 +50,11 @@ empty context string. No other algorithm is accepted.
   that is not the canonical base64url of its bytes, one with a line break
   included, makes the token malformed.
 - The whole token is at most 8192 bytes.
-- The header and the claims are JSON objects in UTF-8. A repeated member name in
-  any object makes the token malformed.
+- The header and the claims are JSON objects in UTF-8 without a byte order mark.
+  A repeated member name in any object makes the token malformed. So does a
+  surrogate that is not part of a pair in any name or string, written as a `\u`
+  escape or not. Both rules cover the claims that a verifier ignores. A verifier
+  whose JSON reader drops or replaces any of these checks the text itself.
 
 ### Header
 
@@ -84,7 +87,9 @@ base64url SHA-384, 64 characters, of the DER encoding of the caller's leaf
 certificate. It is the confirmation of RFC 8705 with SHA-384, and this document
 defines the member. Another way to confirm a caller takes a new `typ`.
 
-An integer claim is a JSON number written without a fraction or an exponent.
+An integer claim is a JSON number written without a fraction or an exponent,
+from -9223372036854775808 to 9223372036854775807, or the token is malformed. A
+verifier holds it exactly.
 Every claim but `cnf` and `only` is required, and a required claim that is null
 is malformed. A verifier ignores a claim it does not know, whatever its value,
 and never ignores `cnf` or `only`.
@@ -240,8 +245,10 @@ ML-DSA public key of FIPS 204, 2592 bytes, in base64url, as RFC 9964 defines it.
 
 A verifier ignores a key of another type or algorithm, a key whose `pub` is not
 such a public key in canonical base64url, and a key whose `kid` is not its
-thumbprint. A fetch that returns a key with a `priv` member, or no key that is
-not ignored, has failed.
+thumbprint. A fetch has failed when it returns a key with a `priv` member, no
+key that is not ignored, or a document that is not a JSON object in UTF-8 with
+an array `keys`, without a byte order mark, a repeated member name or a lone
+surrogate anywhere in it.
 A set is usable when it holds a key that is not ignored and its fetch started at
 most 10 minutes ago.
 
