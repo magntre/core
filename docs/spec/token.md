@@ -31,9 +31,14 @@ These rules hold for every connection to the core and between plugins.
 - A target accepts only TLS connections. It asks for the caller's certificate
   and verifies one that is presented against the CA of caller certificates. It
   accepts a connection without one, on which only a token without `cnf` passes.
-  It refuses the connection, in the handshake, when the certificate presented
-  does not verify against that CA, is outside its dates or breaks these rules,
-  and never goes on as if none had been presented.
+  It refuses the connection when the certificate presented does not verify
+  against that CA, is outside its dates or breaks these rules, and never goes
+  on as if none had been presented. It refuses in the handshake where its TLS
+  library allows it. Otherwise it judges the certificate before it reads or
+  acts on anything the caller sent, before a protocol session or a handler
+  exists, and closes the connection, so the caller sees a closed connection
+  instead of a TLS alert. Either way it counts the refusal and logs why, under
+  the same limit as other refusals.
 - Before a caller sends a token, it verifies the target's server certificate
   against the CA of plugin server certificates, and its name against the host it
   connected to.
@@ -298,4 +303,6 @@ be checked against a running target:
   a gRPC library hands over only the first;
 - a connection is refused when its certificate is from another CA, is a CA
   certificate or has another extended key usage;
-- a second connection does not resume the first.
+- a request sent together with such a certificate reaches no handler and gets
+  no answer;
+- a second connection does not resume the first, nor a refused one.
