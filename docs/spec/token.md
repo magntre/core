@@ -36,6 +36,10 @@ These rules hold for every connection to the core and between plugins.
 Many TLS libraries accept classical groups or certificates unless configured
 otherwise. An implementation MUST NOT rely on the defaults.
 
+Until the core moves to a Go release that completes every handshake
+([ADR 0004](../architecture/adr/0004-the-core-serves-before-every-handshake-completes.md)),
+a program written in Go cannot connect to a target built on some TLS libraries.
+
 ## Format
 
 A token is a JSON Web Token (RFC 7519) as a compact JSON Web Signature
@@ -80,6 +84,7 @@ base64url SHA-384, 64 characters, of the DER encoding of the caller's leaf
 certificate. It is the confirmation of RFC 8705 with SHA-384, and this document
 defines the member. Another way to confirm a caller takes a new `typ`.
 
+An integer claim is a JSON number written without a fraction or an exponent.
 Every claim but `cnf` and `only` is required, and a required claim that is null
 is malformed. A verifier ignores a claim it does not know, whatever its value,
 and never ignores `cnf` or `only`.
