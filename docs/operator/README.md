@@ -262,7 +262,7 @@ closes.
 ## Running in a container
 
 The repository builds an image of the core. None is published, so build it from
-a commit:
+a commit, named by its full 64-character hash:
 
 ```sh
 docker build -t magntre-core https://github.com/magntre/core.git#<commit>
