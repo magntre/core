@@ -375,6 +375,32 @@ docker run --rm -v <directory>:/etc/magntre-core:ro magntre-core \
 docker run --rm -i magntre-core secret-digest < secret
 ```
 
+## Upgrading and going back
+
+There are no releases yet: a version of the core is a commit. Tag each image you
+build with its commit, and keep the one that runs until the new one has proved
+itself:
+
+```sh
+docker build -t magntre-core:<commit> https://github.com/magntre/core.git#<commit>
+docker run --rm -v <directory>:/etc/magntre-core:ro magntre-core:<commit> \
+    check /etc/magntre-core/config.json
+```
+
+Read what changed between the two commits, in this guide above all, and once
+`check` accepts your files with the new image, stop the core and start that
+image as before. There is one instance, so no token is minted between the two,
+for a few seconds, and then none for a target until it has registered again,
+which a running target does within about 35 seconds. Targets verify tokens
+without the core, so tokens already minted keep working while the signing key is
+the same.
+
+To go back, start the old image the same way, after `check` with it on the files
+as they are now. An older core refuses a member of the file that it does not
+know. Do not just delete such a member to get the file accepted: removing a
+restriction or a mark gives callers more than before. Remove the grant it
+belongs to, or the scope, instead.
+
 ## Commands
 
 ```sh
