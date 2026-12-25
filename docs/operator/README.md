@@ -354,3 +354,40 @@ over to it, then remove the first. Its tokens then carry the new name as `sub`.
 `registeredBy` names one caller, so change it just before the target moves over:
 the reload drops what the target registered, and nothing is minted for it until
 the new caller has registered.
+
+## Backup and restore
+
+The core has no database, and what targets register is held in memory only. All
+there is to keep is files. Copy them after every change:
+
+| Keep | Why |
+|---|---|
+| the configuration file | nothing else records who is granted what |
+| the files of `server.certificate`, `server.callerCAs` and `server.publishedKeys` | they hold nothing secret |
+| the private keys of the CAs, which the core does not read | kept apart from the rest: without them no certificate can be renewed, and new CAs have to be given to every caller and target |
+
+`server.key` and `server.signingKey` need no backup, because both can be made
+again: the CA issues a new server certificate, and a lost signing key is replaced
+as [an unsafe one](#replacing-the-signing-key) is, after which tokens signed with
+it stop passing. Each copy of a private key is one more place to steal it from,
+so encrypt the copies you do keep, and destroy them too when the key is retired.
+Secrets of callers are not the core's to keep, since the file holds their digests
+only.
+
+To restore:
+
+1. Put the files back at the paths that the configuration names, with the owner
+   and permissions that [The server](#the-server) asks for. Where you have no
+   copy of `server.key`, make a new one and have the CA issue a new server
+   certificate for it. Make a new signing key likewise.
+2. Make every change to the configuration that came after the copy. An old copy
+   gives back credentials and grants that were withdrawn and restrictions as
+   wide as they were before you narrowed them, and lacks what was added.
+3. A signing key that was replaced because it was no longer safe stays gone: do
+   not sign with it, and take its public key out of `server.publishedKeys`, which
+   an old copy of the configuration may still name it in.
+4. Run `check`, then start the core.
+
+Nothing is minted for a target until it has registered again, which a running
+target does within about 35 seconds. A backup that has never been restored may
+not work, so try one on another host, where no caller or target reaches it.
