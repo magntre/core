@@ -1,0 +1,334 @@
+package conformance
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
+	"google.golang.org/grpc/test/bufconn"
+	"google.golang.org/protobuf/types/known/emptypb"
+
+	platformv1 "github.com/magntre/core/gen/magntre/platform/v1"
+	"github.com/magntre/core/tlsprofile"
+	"github.com/magntre/core/token"
+)
+
+const (
+	targetHost = "target.example"
+	method     = "/example.v1.Service/Method"
+)
+
+type judge func(ctx context.Context, verifier *token.Verifier, request token.Request) (codes.Code, token.Reason)
+
+func faithful(ctx context.Context, verifier *token.Verifier, request token.Request) (codes.Code, token.Reason) {
+	if _, err := verifier.Verify(ctx, request); err != nil {
+		refusal, ok := errors.AsType[*token.Refusal](err)
+		if !ok {
+			return codes.Internal, ""
+		}
+		return statusOf(refusal.Reason), refusal.Reason
+	}
+	return codes.OK, ""
+}
+
+type keys struct{ set *token.KeySet }
+
+func (k keys) Current() *token.KeySet                { return k.set }
+func (k keys) Refresh(context.Context) *token.KeySet { return k.set }
+
+type fake struct {
+	authority *authority
+	listener  *bufconn.Listener
+}
+
+func newFake(t *testing.T) fake {
+	t.Helper()
+	own, err := newAuthority("target CA", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fake{authority: own, listener: bufconn.Listen(64 << 10)}
+}
+
+func (f fake) start(t *testing.T, dir string, core *bufconn.Listener, judged judge) {
+	t.Helper()
+	pool := func(name string) *x509.CertPool {
+		text, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		read := x509.NewCertPool()
+		if !read.AppendCertsFromPEM(text) {
+			t.Fatal("no certificate in " + name)
+		}
+		return read
+	}
+	certificate, err := f.authority.server(targetHost, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	config, err := tlsprofile.Server(certificate, pool("caller-ca.pem"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	connection, err := grpc.NewClient("passthrough:///core",
+		grpc.WithTransportCredentials(credentials.NewTLS(&tls.Config{
+			MinVersion:       tls.VersionTLS13,
+			CurvePreferences: []tls.CurveID{tls.MLKEM1024},
+			RootCAs:          pool("core-ca.pem"),
+			ServerName:       coreHost,
+		})),
+		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return core.DialContext(ctx) }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = connection.Close() })
+	source := keys{}
+	ready := make(chan struct{})
+	var verifier *token.Verifier
+	go func() {
+		defer close(ready)
+		response, err := platformv1.NewKeyServiceClient(connection).GetKeys(t.Context(), &platformv1.GetKeysRequest{}, grpc.WaitForReady(true))
+		if err != nil {
+			return
+		}
+		if source.set, err = token.ParseKeySet([]byte(response.GetJwks()), time.Now()); err != nil {
+			t.Error(err)
+			return
+		}
+		verifier, err = token.NewVerifier(Issuer, "a-target", nil, source, time.Now)
+		if err != nil {
+			t.Error(err)
+		}
+	}()
+
+	server := grpc.NewServer(grpc.Creds(credentials.NewTLS(config)))
+	server.RegisterService(&grpc.ServiceDesc{
+		ServiceName: "example.v1.Service",
+		HandlerType: (*any)(nil),
+		Methods: []grpc.MethodDesc{{MethodName: "Method", Handler: func(_ any, ctx context.Context, decode func(any) error, _ grpc.UnaryServerInterceptor) (any, error) {
+			if err := decode(&emptypb.Empty{}); err != nil {
+				return nil, err
+			}
+			<-ready
+			code, reason := judged(ctx, verifier, token.Request{
+				Authorization: metadata.ValueFromIncomingContext(ctx, "authorization"),
+				Method:        method,
+			})
+			if reason != "" {
+				_ = grpc.SetTrailer(ctx, metadata.Pairs(reasonHeader, string(reason)))
+			}
+			if code != codes.OK {
+				return nil, status.Error(code, "a message the kit must not print")
+			}
+			return &emptypb.Empty{}, nil
+		}}},
+	}, struct{}{})
+	go func() { _ = server.Serve(f.listener) }()
+	t.Cleanup(server.Stop)
+}
+
+func checkFake(t *testing.T, judged judge) (kept bool, output string, err error) {
+	t.Helper()
+	target := newFake(t)
+	dir := t.TempDir()
+	kit, err := New(Config{
+		Dir:         dir,
+		CoreHost:    coreHost,
+		Target:      targetHost + ":443",
+		TargetCA:    target.authority.pool(),
+		Audience:    "a-target",
+		Tenant:      DefaultTenant,
+		Method:      method,
+		Wait:        10 * time.Second,
+		Verbose:     true,
+		DialsTarget: func(ctx context.Context) (net.Conn, error) { return target.listener.DialContext(ctx) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	core := bufconn.Listen(64 << 10)
+	target.start(t, dir, core, judged)
+	var out bytes.Buffer
+	kept, err = kit.Run(t.Context(), core, &out)
+	return kept, out.String(), err
+}
+
+func TestATargetThatKeepsTheRulesPasses(t *testing.T) {
+	kept, output, err := checkFake(t, faithful)
+	if err != nil || !kept {
+		t.Fatalf("kept %v, %v\n%s", kept, err, output)
+	}
+	for _, want := range []string{"ok    a good token is accepted", "ok    a call without a token is refused", "checked 2, failed 0"} {
+		if !strings.Contains(output, want) {
+			t.Errorf("no %q in\n%s", want, output)
+		}
+	}
+}
+
+func TestAFaultyTargetFails(t *testing.T) {
+	answering := func(code codes.Code, reason token.Reason) judge {
+		return func(context.Context, *token.Verifier, token.Request) (codes.Code, token.Reason) { return code, reason }
+	}
+	wrongStatus := func(ctx context.Context, verifier *token.Verifier, request token.Request) (codes.Code, token.Reason) {
+		code, reason := faithful(ctx, verifier, request)
+		if code != codes.OK {
+			code = codes.PermissionDenied
+		}
+		return code, reason
+	}
+	refusingWith := func(code codes.Code) judge {
+		return func(ctx context.Context, verifier *token.Verifier, request token.Request) (codes.Code, token.Reason) {
+			if len(request.Authorization) == 0 {
+				return faithful(ctx, verifier, request)
+			}
+			return code, ""
+		}
+	}
+	for name, test := range map[string]struct {
+		judged judge
+		want   string
+	}{
+		"denies a good token":      {refusingWith(codes.PermissionDenied), "want accepted, got PermissionDenied without a reason"},
+		"breaks on a good token":   {refusingWith(codes.Unknown), "want accepted, got Unknown without a reason"},
+		"accepts everything":       {answering(codes.OK, ""), "want Unauthenticated MISSING_TOKEN, got OK without a reason"},
+		"refuses everything":       {answering(codes.Unauthenticated, token.ReasonMalformed), "want accepted, got Unauthenticated MALFORMED"},
+		"gives no reason":          {answering(codes.Unauthenticated, ""), "got Unauthenticated without a reason"},
+		"wrong status":             {wrongStatus, "got PermissionDenied MISSING_TOKEN"},
+		"a reason that is a value": {answering(codes.Unauthenticated, "Bearer abc"), "a reason that is not one"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			kept, output, err := checkFake(t, test.judged)
+			if kept || err != nil {
+				t.Fatalf("kept %v, %v", kept, err)
+			}
+			for _, want := range []string{test.want, "checked 2, failed"} {
+				if !strings.Contains(output, want) {
+					t.Errorf("no %q in\n%s", want, output)
+				}
+			}
+			for _, secret := range []string{"Bearer", "eyJ", "must not print"} {
+				if strings.Contains(output, secret) {
+					t.Errorf("%q was printed:\n%s", secret, output)
+				}
+			}
+		})
+	}
+}
+
+func TestTheKitWaitsForATargetThatHasNoKeysYet(t *testing.T) {
+	asked := 0
+	late := func(ctx context.Context, verifier *token.Verifier, request token.Request) (codes.Code, token.Reason) {
+		if asked++; asked == 1 {
+			return codes.Unavailable, token.ReasonKeySetUnavailable
+		}
+		return faithful(ctx, verifier, request)
+	}
+	if kept, output, err := checkFake(t, late); err != nil || !kept {
+		t.Fatalf("kept %v, %v\n%s", kept, err, output)
+	}
+}
+
+func TestACallWithoutAnAnswerIsNotABrokenRule(t *testing.T) {
+	gone := func(context.Context, *token.Verifier, token.Request) (codes.Code, token.Reason) {
+		return codes.Unavailable, ""
+	}
+	kept, output, err := checkFake(t, gone)
+	if kept || err == nil || !strings.Contains(err.Error(), "the check could not be made") {
+		t.Fatalf("kept %v, %v\n%s", kept, err, output)
+	}
+	if strings.Contains(output, "FAIL") || strings.Contains(err.Error(), "must not print") {
+		t.Errorf("%v\n%s", err, output)
+	}
+}
+
+func TestATargetWithoutTheMethodCannotBeChecked(t *testing.T) {
+	absent := func(context.Context, *token.Verifier, token.Request) (codes.Code, token.Reason) {
+		return codes.Unimplemented, ""
+	}
+	kept, output, err := checkFake(t, absent)
+	if kept || err == nil || !strings.Contains(err.Error(), "no unary method "+method) {
+		t.Fatalf("kept %v, %v\n%s", kept, err, output)
+	}
+}
+
+func TestATargetThatDemandsACertificateCannotBeChecked(t *testing.T) {
+	own, err := newAuthority("target CA", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	certificate, err := own.server(targetHost, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	config, err := tlsprofile.Server(certificate, own.pool())
+	if err != nil {
+		t.Fatal(err)
+	}
+	config.ClientAuth = tls.RequireAnyClientCert
+	listener := bufconn.Listen(64 << 10)
+	go func() {
+		for {
+			accepted, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			_ = tls.Server(accepted, config).Handshake()
+			_ = accepted.Close()
+		}
+	}()
+	t.Cleanup(func() { _ = listener.Close() })
+	called, err := newTarget(targetHost+":443", method, own.pool(),
+		func(ctx context.Context) (net.Conn, error) { return listener.DialContext(ctx) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := called.connect(t.Context()); err == nil || !strings.Contains(err.Error(), "certificate required") {
+		t.Fatalf("connected: %v", err)
+	}
+}
+
+func TestATargetThatNeverFetchesTheKeysEndsTheRun(t *testing.T) {
+	kit, err := New(Config{Dir: t.TempDir(), CoreHost: coreHost, Target: targetHost + ":443", TargetCA: x509.NewCertPool(),
+		Audience: "a-target", Tenant: DefaultTenant, Method: method, Wait: time.Millisecond,
+		DialsTarget: func(context.Context) (net.Conn, error) { return nil, errors.New("not to be called") }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	kept, err := kit.Run(t.Context(), bufconn.Listen(64<<10), &out)
+	if kept || err == nil || !strings.Contains(err.Error(), "did not fetch the keys") {
+		t.Fatalf("kept %v, %v", kept, err)
+	}
+}
+
+func TestAKitNeedsUsableSettings(t *testing.T) {
+	for name, change := range map[string]func(*Config){
+		"no method path": func(c *Config) { c.Method = "Method" },
+		"no port":        func(c *Config) { c.Target = targetHost },
+		"no audience":    func(c *Config) { c.Audience = "" },
+		"no waiting":     func(c *Config) { c.Wait = 0 },
+	} {
+		config := Config{Dir: t.TempDir(), CoreHost: coreHost, Target: targetHost + ":443", TargetCA: x509.NewCertPool(),
+			Audience: "a-target", Tenant: DefaultTenant, Method: method, Wait: time.Second,
+			DialsTarget: func(context.Context) (net.Conn, error) { return nil, nil }}
+		change(&config)
+		if _, err := New(config); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
