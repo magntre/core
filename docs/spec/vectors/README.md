@@ -69,7 +69,8 @@ A runner fails a file whose `version` it was not written for, and a case whose
    verifier returns in that form; the order of members does not matter.
 
 The vectors do not cover TLS itself, so no case presents a certificate that
-fails verification.
+fails verification; the specification lists that under
+[Conformance](../token.md#conformance).
 
 ## Changing them
 

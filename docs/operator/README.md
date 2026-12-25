@@ -156,7 +156,9 @@ core is up again.
 
 A key that is no longer safe is instead replaced at once: name the new key in
 `server.signingKey`, publish the old one nowhere and restart. Tokens signed with
-it stop passing within 10 minutes.
+it stop passing within 10 minutes. For up to 30 seconds a verifier may also
+refuse tokens of the new key as `UNKNOWN_KEY`; that does not mean the
+replacement failed.
 
 ## Running the server
 
