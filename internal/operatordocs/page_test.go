@@ -30,6 +30,9 @@ var (
 	definedLink = regexp.MustCompile(`(?m)^ {0,3}\[[^\]\n]+\]:[ \t]*(\S+)`)
 	scheme      = regexp.MustCompile(`(?i)^[a-z][a-z0-9+.-]*:`)
 	allowed     = regexp.MustCompile(`(?i)^(?:https|mailto):`)
+	address     = regexp.MustCompile(`[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+`)
+	reserved    = regexp.MustCompile(`(?:^|\.)(?:example\.(?:com|org|net)|example|invalid|test|localhost)$`)
+	homePath    = regexp.MustCompile(`/Users/|[A-Za-z]:\\Users\\`)
 )
 
 func isPage(name string) bool { return path.Ext(name) == ".md" }
@@ -110,6 +113,19 @@ func pageProblems(repository fs.FS, folder, page, text string, files []string) [
 			found = append(found, problem)
 		}
 	}
+	return append(found, personalProblems(text)...)
+}
+
+func personalProblems(text string) []string {
+	var found []string
+	for _, match := range address.FindAllString(text, -1) {
+		if name, domain, _ := strings.Cut(match, "@"); name != "noreply" && !reserved.MatchString(domain) {
+			found = append(found, "must not contain the email address "+match)
+		}
+	}
+	if homePath.MatchString(text) {
+		found = append(found, "must not contain a home directory path")
+	}
 	return found
 }
 
@@ -178,8 +194,10 @@ func linkProblem(repository fs.FS, folder, page, target string, image bool, file
 		return fmt.Sprintf("link %s must lead to a page, not an image", target)
 	case listed:
 		return ""
+	case isImage(inFolder):
+		return fmt.Sprintf("link %s leads to an image outside the folder", target)
 	}
-	if _, err := fs.Stat(repository, path.Join(folder, path.Dir(page), location)); err != nil {
+	if info, err := fs.Stat(repository, path.Join(folder, path.Dir(page), location)); err != nil || info.IsDir() {
 		return fmt.Sprintf("link %s does not lead to a file of this repository", target)
 	}
 	return ""
@@ -202,6 +220,7 @@ func TestThePageContract(t *testing.T) {
 			"docs/operator/other.md":    {Data: []byte("# Other\n")},
 			"docs/operator/picture.png": {},
 			"docs/spec/api.md":          {Data: []byte("# API\n")},
+			"docs/spec/picture.png":     {},
 		}
 	}
 	with := func(file string, mode fs.FileMode) fstest.MapFS {
@@ -229,6 +248,11 @@ func TestThePageContract(t *testing.T) {
 		{"a defined link", page("# Title\n\n[a]: gone.md\n"), "does not lead to a file"},
 		{"an image outside the folder", page("# Title\n\n![a](../spec/api.md)\n"), "not an image in the folder"},
 		{"a link to an image", page("# Title\n\n[a](picture.png)\n"), "not an image"},
+		{"a link to a directory", page("# Title\n\n[a](../spec)\n"), "does not lead to a file"},
+		{"a link to an image outside the folder", page("# Title\n\n[a](../spec/picture.png)\n"), "image outside the folder"},
+		{"an email address", page("# Title\n\n`someone@Example.com`\n"), "email address"},
+		{"accepted addresses", page("# Title\n\nsomeone@example.com noreply@Example.org\n"), ""},
+		{"a home directory path", page("# Title\n\n`/Users/<name>`\n"), "home directory path"},
 		{"a file name", with("docs/operator/Setup.md", 0), "file name"},
 		{"a folder name", with("docs/operator/Sub/page.md", 0), "folder name"},
 		{"a symbolic link", with("docs/operator/link.md", fs.ModeSymlink), "symbolic link"},
