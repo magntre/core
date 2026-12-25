@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
-	"crypto/x509/pkix"
 	"encoding/pem"
 	"net"
 	"os"
@@ -31,14 +30,6 @@ type playing struct {
 	core     *core
 	trust    authorities
 	listener *bufconn.Listener
-}
-
-func (a *authority) caller(now time.Time) (tls.Certificate, error) {
-	return create(&x509.Certificate{
-		Subject:     pkix.Name{CommonName: "caller"},
-		KeyUsage:    x509.KeyUsageDigitalSignature,
-		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
-	}, a, now)
 }
 
 func play(t *testing.T) playing {

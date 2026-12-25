@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,11 +18,13 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/peer"
 	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
 	"google.golang.org/protobuf/types/known/emptypb"
 
 	platformv1 "github.com/magntre/core/gen/magntre/platform/v1"
+	"github.com/magntre/core/internal/tokencases"
 	"github.com/magntre/core/tlsprofile"
 	"github.com/magntre/core/token"
 )
@@ -125,7 +128,14 @@ func (f fake) start(t *testing.T, dir string, core *bufconn.Listener, judged jud
 				return nil, err
 			}
 			<-ready
+			var connection tls.ConnectionState
+			if caller, ok := peer.FromContext(ctx); ok {
+				if secured, ok := caller.AuthInfo.(credentials.TLSInfo); ok {
+					connection = secured.State
+				}
+			}
 			code, reason := judged(ctx, verifier, token.Request{
+				Connection:    connection,
 				Authorization: metadata.ValueFromIncomingContext(ctx, "authorization"),
 				Method:        method,
 			})
@@ -169,11 +179,22 @@ func checkFake(t *testing.T, judged judge) (kept bool, output string, err error)
 }
 
 func TestATargetThatKeepsTheRulesPasses(t *testing.T) {
-	kept, output, err := checkFake(t, faithful)
+	t.Parallel()
+	var dropped atomic.Bool
+	kept, output, err := checkFake(t, func(ctx context.Context, verifier *token.Verifier, request token.Request) (codes.Code, token.Reason) {
+		code, reason := faithful(ctx, verifier, request)
+		if reason == token.ReasonBadSignature && dropped.CompareAndSwap(false, true) {
+			return codes.Unavailable, ""
+		}
+		return code, reason
+	})
 	if err != nil || !kept {
 		t.Fatalf("kept %v, %v\n%s", kept, err, output)
 	}
-	for _, want := range []string{"ok    a good token is accepted", "ok    a call without a token is refused", "checked 2, failed 0"} {
+	for _, want := range []string{"ok    a good token is accepted", "ok    a call without a token is refused",
+		"ok    token: another certificate", "ok    token: method not listed", "ok    token: 8192 bytes",
+		"ok    token: just expired", "checked 194, failed 0",
+		"token cases that cannot be sent from outside: 47\n"} {
 		if !strings.Contains(output, want) {
 			t.Errorf("no %q in\n%s", want, output)
 		}
@@ -231,6 +252,7 @@ func TestAFaultyTargetFails(t *testing.T) {
 }
 
 func TestTheKitWaitsForATargetThatHasNoKeysYet(t *testing.T) {
+	t.Parallel()
 	asked := 0
 	late := func(ctx context.Context, verifier *token.Verifier, request token.Request) (codes.Code, token.Reason) {
 		if asked++; asked == 1 {
@@ -240,6 +262,38 @@ func TestTheKitWaitsForATargetThatHasNoKeysYet(t *testing.T) {
 	}
 	if kept, output, err := checkFake(t, late); err != nil || !kept {
 		t.Fatalf("kept %v, %v\n%s", kept, err, output)
+	}
+}
+
+func TestATargetThatBreaksARuleFailsThatCase(t *testing.T) {
+	t.Parallel()
+	kept, output, err := checkFake(t, func(ctx context.Context, verifier *token.Verifier, request token.Request) (codes.Code, token.Reason) {
+		switch code, reason := faithful(ctx, verifier, request); reason {
+		case token.ReasonBindingMismatch:
+			return codes.OK, ""
+		case token.ReasonUnknownKey:
+			return codes.Unavailable, ""
+		default:
+			return code, reason
+		}
+	})
+	for _, want := range []string{
+		"FAIL  token: no certificate: want Unauthenticated BINDING_MISMATCH",
+		"FAIL  token: unknown kid: want Unauthenticated UNKNOWN_KEY, got Unavailable",
+		"not checked by",
+	} {
+		if kept || err != nil || !strings.Contains(output, want) {
+			t.Errorf("kept %v, %v\n%s", kept, err, output)
+		}
+	}
+}
+
+func TestTheCasesLeftOutAreInTheTable(t *testing.T) {
+	table := tokencases.Table(tokencases.Setup{Audience: "a-target", Issuer: Issuer, Method: method, Certificate: []byte{1}})
+	for _, name := range append(nearTheAllowance(), baselineCases()...) {
+		if _, found := table[name]; !found {
+			t.Errorf("no case %q", name)
+		}
 	}
 }
 

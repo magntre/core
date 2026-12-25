@@ -6,8 +6,10 @@ import (
 )
 
 var unchecked = []string{
-	"every rule of the token beyond a good token and a missing one",
-	"the fetching and rotation of keys",
+	"times within a minute of the thirty seconds allowed between clocks",
+	"restrictions that the target enforces, and methods other than the one given",
+	"tokens that no header can carry, as one with a line break",
+	"the fetching, age and rotation of keys",
 	"the certificates that a target refuses",
 	"registration",
 }
@@ -17,6 +19,8 @@ type report struct {
 	verbose bool
 	checked int
 	failed  int
+	leftOut int
+	sentAll bool
 }
 
 func (r *report) kept(name string) {
@@ -33,7 +37,13 @@ func (r *report) broken(name, how string) {
 }
 
 func (r *report) end() {
-	fmt.Fprintf(r.out, "\nchecked %d, failed %d\nnot checked by this version of the kit:\n", r.checked, r.failed)
+	fmt.Fprintf(r.out, "\nchecked %d, failed %d\n", r.checked, r.failed)
+	if r.sentAll {
+		fmt.Fprintf(r.out, "token cases that cannot be sent from outside: %d\n", r.leftOut)
+	} else {
+		fmt.Fprintln(r.out, "no token case was sent, because a first check failed")
+	}
+	fmt.Fprintln(r.out, "not checked by this version of the kit:")
 	for _, what := range unchecked {
 		fmt.Fprintf(r.out, "- %s\n", what)
 	}

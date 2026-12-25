@@ -2,6 +2,7 @@ package conformance
 
 import (
 	"context"
+	"crypto/tls"
 	"crypto/x509"
 	"errors"
 	"fmt"
@@ -41,6 +42,7 @@ type Kit struct {
 	core   *core
 	target *target
 	setup  tokencases.Setup
+	shown  map[certificateShown]*tls.Certificate
 }
 
 func New(config Config) (*Kit, error) {
@@ -69,6 +71,14 @@ func New(config Config) (*Kit, error) {
 	if err := trust.write(config.Dir); err != nil {
 		return nil, err
 	}
+	shown := map[certificateShown]*tls.Certificate{}
+	for _, which := range []certificateShown{callerCertificate, otherCertificate} {
+		certificate, err := trust.callers.caller(now)
+		if err != nil {
+			return nil, err
+		}
+		shown[which] = &certificate
+	}
 	setup := tokencases.Setup{
 		Issuer:      Issuer,
 		Audience:    config.Audience,
@@ -78,8 +88,11 @@ func New(config Config) (*Kit, error) {
 		Key:         played.key,
 		KeyID:       token.KeyID(played.key.PublicKey()),
 		Authority:   trust.callers.certificate.Raw,
+
+		Certificate:      shown[callerCertificate].Certificate[0],
+		OtherCertificate: shown[otherCertificate].Certificate[0],
 	}
-	return &Kit{config: config, core: played, target: called, setup: setup}, nil
+	return &Kit{config: config, core: played, target: called, setup: setup, shown: shown}, nil
 }
 
 func (k *Kit) Run(ctx context.Context, listener net.Listener, out io.Writer) (kept bool, err error) {
@@ -106,6 +119,11 @@ func (k *Kit) Run(ctx context.Context, listener net.Listener, out io.Writer) (ke
 	results := &report{out: out, verbose: k.config.Verbose}
 	if err := k.baseline(ctx, results); err != nil {
 		return false, err
+	}
+	if results.failed == 0 {
+		if err := k.cases(ctx, results); err != nil {
+			return false, err
+		}
 	}
 	results.end()
 	return results.failed == 0, nil
@@ -161,7 +179,11 @@ func (k *Kit) ask(ctx context.Context, name string) (answer, error) {
 	setup := k.setup
 	setup.Now = time.Now().Unix()
 	attempt := setup.Attempt(tokencases.Table(setup)[name])
-	return k.target.call(ctx, attempt.Request().Authorization)
+	return k.target.call(ctx, attempt.Request().Authorization, nil)
+}
+
+func (k *Kit) send(ctx context.Context, made sent) (answer, error) {
+	return k.target.call(ctx, made.authorization, k.shown[made.certificate])
 }
 
 func (k *Kit) judge(results *report, name string, got answer, want token.Reason) {

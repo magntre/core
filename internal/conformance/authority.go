@@ -52,6 +52,14 @@ func (a *authority) server(host string, now time.Time) (tls.Certificate, error) 
 	return create(template, a, now)
 }
 
+func (a *authority) caller(now time.Time) (tls.Certificate, error) {
+	return create(&x509.Certificate{
+		Subject:     pkix.Name{CommonName: "caller"},
+		KeyUsage:    x509.KeyUsageDigitalSignature,
+		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+	}, a, now)
+}
+
 func (a *authority) pool() *x509.CertPool {
 	pool := x509.NewCertPool()
 	pool.AddCert(a.certificate)

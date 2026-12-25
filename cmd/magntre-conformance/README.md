@@ -3,8 +3,11 @@
 Plays the core for a running target, in any language, and checks that the
 target keeps the rules of [the token specification](../../docs/spec/token.md).
 
-It checks two rules so far: a good token is accepted, and a call without one
-is refused as `MISSING_TOKEN`. The end of the output says what is not checked.
+It first checks that a good token is accepted and that a call without one is
+refused as `MISSING_TOKEN`. Then it sends the tokens that a target must accept
+or refuse, some of them on a connection with a caller certificate, and expects
+the reason and status of the specification. The end of the output says what is
+not checked.
 
 ## Running it
 
