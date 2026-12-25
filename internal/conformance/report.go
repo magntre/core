@@ -9,9 +9,9 @@ var unchecked = []string{
 	"times within a minute of the thirty seconds allowed between clocks",
 	"restrictions that the target enforces, and methods other than the one given",
 	"tokens that no header can carry, as one with a line break",
-	"the fetching, age and rotation of keys",
+	"the scheduled fetch and the age of the keys, a removed key and a bad key set",
 	"TLS 1.2, early data, the cipher suite, the certificates further up a chain, and what is logged",
-	"registration",
+	"what a registration holds, and how a refused one is tried again",
 }
 
 type report struct {
@@ -34,6 +34,10 @@ func (r *report) broken(name, how string) {
 	r.checked++
 	r.failed++
 	fmt.Fprintf(r.out, "FAIL  %s: %s\n", name, how)
+}
+
+func (r *report) unjudged(name, why string) {
+	fmt.Fprintf(r.out, "not judged: %s: %s\n", name, why)
 }
 
 func (r *report) end() {

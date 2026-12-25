@@ -49,12 +49,15 @@ type core struct {
 
 	mutex         sync.Mutex
 	registrations []registration
+	registeredAt  []time.Time
+	fetches       int
+	withheld      bool
 }
 
 func newCore(host string, trust authorities, now time.Time) (*core, error) {
-	key, err := mldsa.GenerateKey(mldsa.MLDSA87())
+	key, err := newSigningKey()
 	if err != nil {
-		return nil, fmt.Errorf("conformance: the signing key: %w", err)
+		return nil, err
 	}
 	set, err := token.EncodeKeySet(key.PublicKey())
 	if err != nil {
@@ -79,6 +82,41 @@ func newCore(host string, trust authorities, now time.Time) (*core, error) {
 	}, nil
 }
 
+func newSigningKey() (*mldsa.PrivateKey, error) {
+	key, err := mldsa.GenerateKey(mldsa.MLDSA87())
+	if err != nil {
+		return nil, fmt.Errorf("conformance: a signing key: %w", err)
+	}
+	return key, nil
+}
+
+func (c *core) publish(keys ...*mldsa.PrivateKey) error {
+	public := make([]*mldsa.PublicKey, len(keys))
+	for i, key := range keys {
+		public[i] = key.PublicKey()
+	}
+	set, err := token.EncodeKeySet(public...)
+	if err != nil {
+		return fmt.Errorf("conformance: the key set: %w", err)
+	}
+	c.mutex.Lock()
+	defer c.mutex.Unlock()
+	c.set = string(set)
+	return nil
+}
+
+func (c *core) withhold(withheld bool) {
+	c.mutex.Lock()
+	defer c.mutex.Unlock()
+	c.withheld = withheld
+}
+
+func (c *core) fetchCount() int {
+	c.mutex.Lock()
+	defer c.mutex.Unlock()
+	return c.fetches
+}
+
 func (c *core) serve(ctx context.Context, listener net.Listener) error {
 	server := grpc.NewServer(grpc.Creds(credentials.NewTLS(c.tls)), grpc.MaxRecvMsgSize(maxRequestBytes))
 	platformv1.RegisterKeyServiceServer(server, c)
@@ -95,14 +133,20 @@ func (c *core) fetched() <-chan struct{} {
 	return c.served
 }
 
-func (c *core) registered() []registration {
+func (c *core) registered() ([]registration, []time.Time) {
 	c.mutex.Lock()
 	defer c.mutex.Unlock()
-	return slices.Clone(c.registrations)
+	return slices.Clone(c.registrations), slices.Clone(c.registeredAt)
 }
 
 func (c *core) GetKeys(context.Context, *platformv1.GetKeysRequest) (*platformv1.GetKeysResponse, error) {
 	c.once.Do(func() { close(c.served) })
+	c.mutex.Lock()
+	defer c.mutex.Unlock()
+	if c.withheld {
+		return nil, status.Error(codes.Unavailable, "no keys yet")
+	}
+	c.fetches++
 	return &platformv1.GetKeysResponse{Jwks: c.set}, nil
 }
 
@@ -128,6 +172,7 @@ func (c *core) record(made registration) {
 	c.mutex.Lock()
 	defer c.mutex.Unlock()
 	c.registrations = append(c.registrations, made)
+	c.registeredAt = append(c.registeredAt, time.Now())
 }
 
 func isSecret(value string) bool {

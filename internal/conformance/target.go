@@ -121,6 +121,10 @@ func (a answer) accepted() bool {
 	return false
 }
 
+func (a answer) deniedByTheTarget() bool {
+	return a.code == codes.PermissionDenied && a.reason == ""
+}
+
 func (a answer) unanswered() bool {
 	switch a.code {
 	case codes.Unavailable, codes.DeadlineExceeded, codes.Canceled:

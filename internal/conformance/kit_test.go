@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -47,15 +48,71 @@ func faithful(ctx context.Context, verifier *token.Verifier, request token.Reque
 	return codes.OK, ""
 }
 
-type keys struct{ set *token.KeySet }
+const (
+	fakeWindow = time.Second
+	testWindow = fakeWindow + 100*time.Millisecond
+	testAgain  = 2 * time.Second
+)
 
-func (k keys) Current() *token.KeySet                { return k.set }
-func (k keys) Refresh(context.Context) *token.KeySet { return k.set }
+type keys struct {
+	fetch  func(context.Context) (*token.KeySet, error)
+	window time.Duration
+
+	mutex   sync.Mutex
+	set     *token.KeySet
+	refetch time.Time
+}
+
+func (k *keys) Current() *token.KeySet {
+	k.mutex.Lock()
+	defer k.mutex.Unlock()
+	return k.set
+}
+
+func (k *keys) Refresh(ctx context.Context) *token.KeySet {
+	k.mutex.Lock()
+	defer k.mutex.Unlock()
+	if k.window >= 0 && time.Since(k.refetch) >= k.window {
+		k.refetch = time.Now()
+		if set, err := k.fetch(ctx); err == nil {
+			k.set = set
+		}
+	}
+	return k.set
+}
+
+func (k *keys) start(ctx context.Context) {
+	for ctx.Err() == nil {
+		set, err := k.fetch(ctx)
+		if err == nil {
+			k.mutex.Lock()
+			defer k.mutex.Unlock()
+			k.set = set
+			return
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+}
+
+func register(ctx context.Context, client platformv1.RegistryServiceClient) {
+	ctx = metadata.AppendToOutgoingContext(ctx, "authorization", "Secret "+strings.Repeat("A", 43))
+	for ctx.Err() == nil {
+		_, _ = client.Register(ctx, &platformv1.RegisterRequest{Target: "a-target"}, grpc.WaitForReady(true))
+		select {
+		case <-ctx.Done():
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
+}
 
 type fake struct {
 	authority *authority
 	listener  *bufconn.Listener
 	lax       bool
+	window    time.Duration
 }
 
 func newFake(t *testing.T) fake {
@@ -64,7 +121,7 @@ func newFake(t *testing.T) fake {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return fake{authority: own, listener: bufconn.Listen(64 << 10)}
+	return fake{authority: own, listener: bufconn.Listen(64 << 10), window: fakeWindow}
 }
 
 func (f fake) start(t *testing.T, dir string, core *bufconn.Listener, judged judge) {
@@ -105,24 +162,20 @@ func (f fake) start(t *testing.T, dir string, core *bufconn.Listener, judged jud
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = connection.Close() })
-	source := keys{}
-	ready := make(chan struct{})
-	var verifier *token.Verifier
-	go func() {
-		defer close(ready)
-		response, err := platformv1.NewKeyServiceClient(connection).GetKeys(t.Context(), &platformv1.GetKeysRequest{}, grpc.WaitForReady(true))
+	client := platformv1.NewKeyServiceClient(connection)
+	source := &keys{window: f.window, fetch: func(ctx context.Context) (*token.KeySet, error) {
+		response, err := client.GetKeys(ctx, &platformv1.GetKeysRequest{}, grpc.WaitForReady(true))
 		if err != nil {
-			return
+			return nil, err
 		}
-		if source.set, err = token.ParseKeySet([]byte(response.GetJwks()), time.Now()); err != nil {
-			t.Error(err)
-			return
-		}
-		verifier, err = token.NewVerifier(Issuer, "a-target", nil, source, time.Now)
-		if err != nil {
-			t.Error(err)
-		}
-	}()
+		return token.ParseKeySet([]byte(response.GetJwks()), time.Now())
+	}}
+	verifier, err := token.NewVerifier(Issuer, "a-target", nil, source, time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go source.start(t.Context())
+	go register(t.Context(), platformv1.NewRegistryServiceClient(connection))
 
 	server := grpc.NewServer(grpc.Creds(credentials.NewTLS(config)))
 	server.RegisterService(&grpc.ServiceDesc{
@@ -132,7 +185,6 @@ func (f fake) start(t *testing.T, dir string, core *bufconn.Listener, judged jud
 			if err := decode(&emptypb.Empty{}); err != nil {
 				return nil, err
 			}
-			<-ready
 			var connection tls.ConnectionState
 			if caller, ok := peer.FromContext(ctx); ok {
 				if secured, ok := caller.AuthInfo.(credentials.TLSInfo); ok {
@@ -176,6 +228,7 @@ func checkFake(t *testing.T, judged judge) (kept bool, output string, err error)
 	if err != nil {
 		t.Fatal(err)
 	}
+	kit.window, kit.again, kit.poll = testWindow, testAgain, 20*time.Millisecond
 	core := bufconn.Listen(64 << 10)
 	target.start(t, dir, core, judged)
 	var out bytes.Buffer
@@ -198,7 +251,7 @@ func TestATargetThatKeepsTheRulesPasses(t *testing.T) {
 	}
 	for _, want := range []string{"ok    a good token is accepted", "ok    a call without a token is refused",
 		"ok    token: another certificate", "ok    token: method not listed", "ok    token: 8192 bytes",
-		"ok    token: just expired", "ok    a refused connection cannot be resumed", "checked 206, failed 0",
+		"ok    token: just expired", "ok    a refused connection cannot be resumed", "ok    a call before the first key set is refused", "ok    a token of a newly published key is accepted", "ok    unknown keys do not each cause a fetch", "ok    the target registers again", "checked 218, failed 0",
 		"token cases that cannot be sent from outside: 47\n"} {
 		if !strings.Contains(output, want) {
 			t.Errorf("no %q in\n%s", want, output)
@@ -242,7 +295,7 @@ func TestAFaultyTargetFails(t *testing.T) {
 			if kept || err != nil {
 				t.Fatalf("kept %v, %v", kept, err)
 			}
-			for _, want := range []string{test.want, "checked 2, failed"} {
+			for _, want := range []string{test.want, "checked 3, failed"} {
 				if !strings.Contains(output, want) {
 					t.Errorf("no %q in\n%s", want, output)
 				}
@@ -266,6 +319,20 @@ func TestTheKitWaitsForATargetThatHasNoKeysYet(t *testing.T) {
 		return faithful(ctx, verifier, request)
 	}
 	if kept, output, err := checkFake(t, late); err != nil || !kept {
+		t.Fatalf("kept %v, %v\n%s", kept, err, output)
+	}
+}
+
+func TestATargetMayRefuseATenantByItsOwnRules(t *testing.T) {
+	t.Parallel()
+	kept, output, err := checkFake(t, func(ctx context.Context, verifier *token.Verifier, request token.Request) (codes.Code, token.Reason) {
+		caller, err := verifier.Verify(ctx, request)
+		if err == nil && caller.Tenant != DefaultTenant {
+			return codes.PermissionDenied, ""
+		}
+		return faithful(ctx, verifier, request)
+	})
+	if err != nil || !kept || !strings.Contains(output, "not judged: token: longest tenant:") {
 		t.Fatalf("kept %v, %v\n%s", kept, err, output)
 	}
 }
@@ -378,6 +445,116 @@ func TestATargetThatStaysSilentBreaksTheConnectionChecks(t *testing.T) {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("no %q in\n%s", want, out.String())
 		}
+	}
+}
+
+func playedKit(t *testing.T, target fake) (*Kit, string) {
+	t.Helper()
+	dir := t.TempDir()
+	kit, err := New(Config{
+		Dir:         dir,
+		CoreHost:    coreHost,
+		Target:      targetHost + ":443",
+		TargetCA:    target.authority.pool(),
+		Audience:    "a-target",
+		Tenant:      DefaultTenant,
+		Method:      method,
+		Wait:        time.Second,
+		DialsTarget: func(ctx context.Context) (net.Conn, error) { return target.listener.DialContext(ctx) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return kit, dir
+}
+
+func TestATargetThatFetchesKeysWronglyFails(t *testing.T) {
+	t.Parallel()
+	for name, test := range map[string]struct {
+		window time.Duration
+		want   string
+	}{
+		"for every unknown key": {0, "FAIL  unknown keys do not each cause a fetch: 5 tokens caused 5 fetches"},
+		"never again":           {-1, "FAIL  a token of a newly published key is accepted"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			keysAgainst(t, test.window, test.want)
+		})
+	}
+}
+
+func keysAgainst(t *testing.T, window time.Duration, want string) {
+	t.Helper()
+	target := newFake(t)
+	target.window = window
+	kit, dir := playedKit(t, target)
+	core := bufconn.Listen(64 << 10)
+	served := make(chan error, 1)
+	go func() { served <- kit.core.serve(t.Context(), core) }()
+	t.Cleanup(func() {
+		if err := <-served; err != nil {
+			t.Error(err)
+		}
+	})
+	target.start(t, dir, core, faithful)
+	<-kit.core.fetched()
+	var out bytes.Buffer
+	if err := kit.keys(t.Context(), &report{out: &out}, &out, time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), want) {
+		t.Errorf("no %q in\n%s", want, out.String())
+	}
+}
+
+func TestALateFirstRegistrationStillGetsItsTimeToRepeat(t *testing.T) {
+	t.Parallel()
+	kit, _ := playedKit(t, newFake(t))
+	kit.again, kit.poll = 2*time.Second, 10*time.Millisecond
+	since := time.Now().Add(200*time.Millisecond - kit.again)
+	for _, after := range []time.Duration{50 * time.Millisecond, 400 * time.Millisecond} {
+		time.AfterFunc(after, func() { kit.core.record(registration{target: "a-target", secret: true}) })
+	}
+	var out bytes.Buffer
+	if err := kit.registration(t.Context(), &report{out: &out, verbose: true}, &out, since); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "ok    the target registers again") {
+		t.Errorf("a target that registers again was failed:\n%s", out.String())
+	}
+}
+
+func TestWhatATargetRegistersIsChecked(t *testing.T) {
+	t.Parallel()
+	good := registration{target: "a-target", secret: true}
+	for name, test := range map[string]struct {
+		made []registration
+		want string
+	}{
+		"nothing":         {want: "FAIL  the target registers: no registration arrived"},
+		"once":            {[]registration{good}, "FAIL  the target registers again"},
+		"another name":    {[]registration{good, {target: "other", secret: true}}, "FAIL  a registration names the target"},
+		"no credential":   {[]registration{good, {target: "a-target"}}, "FAIL  a registration carries one credential"},
+		"two credentials": {[]registration{good, {target: "a-target", secret: true, certificate: true}}, "FAIL  a registration carries one credential"},
+		"a bad secret":    {[]registration{good, {target: "a-target", malformed: true, certificate: true}}, "FAIL  a registration carries one credential"},
+		"as it should":    {[]registration{good, {target: "a-target", certificate: true}}, "ok    the target registers again"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			kit, _ := playedKit(t, newFake(t))
+			kit.again, kit.poll = 50*time.Millisecond, 10*time.Millisecond
+			for _, made := range test.made {
+				kit.core.record(made)
+			}
+			var out bytes.Buffer
+			if err := kit.registration(t.Context(), &report{out: &out, verbose: true}, &out, time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(out.String(), test.want) {
+				t.Errorf("no %q in\n%s", test.want, out.String())
+			}
+		})
 	}
 }
 
