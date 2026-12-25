@@ -38,11 +38,12 @@ type Config struct {
 }
 
 type Kit struct {
-	config Config
-	core   *core
-	target *target
-	setup  tokencases.Setup
-	shown  map[certificateShown]*tls.Certificate
+	config  Config
+	core    *core
+	target  *target
+	setup   tokencases.Setup
+	shown   map[certificateShown]*tls.Certificate
+	callers *authority
 }
 
 func New(config Config) (*Kit, error) {
@@ -92,7 +93,7 @@ func New(config Config) (*Kit, error) {
 		Certificate:      shown[callerCertificate].Certificate[0],
 		OtherCertificate: shown[otherCertificate].Certificate[0],
 	}
-	return &Kit{config: config, core: played, target: called, setup: setup, shown: shown}, nil
+	return &Kit{config: config, core: played, target: called, setup: setup, shown: shown, callers: trust.callers}, nil
 }
 
 func (k *Kit) Run(ctx context.Context, listener net.Listener, out io.Writer) (kept bool, err error) {
@@ -122,6 +123,9 @@ func (k *Kit) Run(ctx context.Context, listener net.Listener, out io.Writer) (ke
 	}
 	if results.failed == 0 {
 		if err := k.cases(ctx, results); err != nil {
+			return false, err
+		}
+		if err := k.certificates(ctx, results); err != nil {
 			return false, err
 		}
 	}
