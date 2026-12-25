@@ -142,6 +142,86 @@ The certificates have to keep these rules:
 
 To renew the server certificate, replace the files, run `check` and restart.
 
+### Making the certificates
+
+There are three CAs, each of which issues nothing else: one for the certificate
+of the core, one for those of targets and one for those of callers
+([the token specification](../spec/token.md#tls)). The CA keys stay on a host
+that runs neither the core, a target nor a caller. Every other private key is
+made where it is used and never leaves: its host sends a request, and gets a
+certificate back. All this takes OpenSSL 3.5 or later.
+
+In each shell that makes a key, run first:
+
+```sh
+umask 077
+key() {
+    openssl genpkey -algorithm ML-DSA-87 \
+        -provparam ml-dsa.output_formats=seed-only "$@"
+}
+```
+
+On the CA host, where `-aes256` asks for a passphrase for each CA key:
+
+```sh
+for ca in server-ca plugin-ca caller-ca; do
+    key -aes256 -out "$ca.key"
+    openssl req -x509 -new -key "$ca.key" -days 3650 -subj "/CN=$ca" \
+        -addext basicConstraints=critical,CA:TRUE \
+        -addext keyUsage=critical,keyCertSign -out "$ca.crt"
+done
+```
+
+On the core's host:
+
+```sh
+key -out server.key
+openssl req -new -key server.key -subj /CN=core -out server.csr
+```
+
+On the CA host, with the name that callers and targets connect to in place of
+`core.example.com` (`IP:` for an address):
+
+```sh
+printf '%s\n' basicConstraints=critical,CA:FALSE extendedKeyUsage=serverAuth \
+    subjectAltName=DNS:core.example.com > server.ext
+openssl x509 -req -in server.csr -CA server-ca.crt -CAkey server-ca.key \
+    -days 397 -extfile server.ext -out server.crt
+cat server.crt server-ca.crt > server-chain.crt
+```
+
+A target gets its certificate the same way, with its own name and signed by
+`plugin-ca`. A caller, here one named `reports`, makes its key and request:
+
+```sh
+key -out reports.key
+openssl req -new -key reports.key -subj /CN=reports -out reports.csr
+```
+
+On the CA host, sign the request and compute the thumbprint for the file:
+
+```sh
+printf '%s\n' basicConstraints=critical,CA:FALSE \
+    extendedKeyUsage=clientAuth > caller.ext
+openssl x509 -req -in reports.csr -CA caller-ca.crt -CAkey caller-ca.key \
+    -days 397 -extfile caller.ext -out reports.crt
+magntre-core thumbprint < reports.crt
+```
+
+| File | Where it goes |
+|---|---|
+| `server-chain.crt` | the core: `server.certificate` |
+| `server-ca.crt` | every caller and target, to verify the core |
+| `plugin-ca.crt` | every caller, to verify targets |
+| `caller-ca.crt` | the core: `server.callerCAs`; every target, to verify callers |
+| `reports.crt` | back to the caller |
+
+The certificates hold nothing secret, so `chmod 644` lets the core read them
+under another user. The names in `-subj` mean nothing to the core. Before a
+certificate ends, make a new key and request and have it signed: the thumbprint
+of a caller's new one is listed beside the old one
+([Credentials](#credentials)).
+
 ### Replacing the signing key
 
 Verifiers keep the published keys for a while, so a new key is published before
