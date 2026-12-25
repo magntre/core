@@ -100,6 +100,7 @@ There are no SDKs for other languages yet.
 
 | Topic | Where |
 | --- | --- |
+| The Magntre documentation site | [magntre.github.io](https://magntre.github.io/) |
 | Running and operating the core | [docs/operator/](docs/operator/README.md) |
 | The contracts with plugins | [docs/spec/](docs/spec/README.md) |
 | Architecture decisions | [docs/architecture/adr/](docs/architecture/adr/README.md) |

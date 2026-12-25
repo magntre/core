@@ -65,6 +65,13 @@ ML-KEM-1024 and AES-256, runs `reload` in it and waits for the core to apply the
 file, and stops it. It runs on the host, as `./dev` does, because it drives
 Docker.
 
+## Published pages
+
+The documentation site publishes `docs/operator`, under the rules in
+`docs/page-contract.md` of `magntre/magntre.github.io`, and builds nothing while
+a page breaks them. A test in `internal/operatordocs` holds the folder to those
+rules, except that a relative link may lead to any file of this repository.
+
 ## Dependency updates
 
 Dependabot proposes new versions of modules, images and CI actions
