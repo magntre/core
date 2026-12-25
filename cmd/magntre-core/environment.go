@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/fips140"
 	"errors"
 	"net"
@@ -13,6 +14,7 @@ type process struct {
 	getenv func(string) string
 	fips   bool
 	listen func(network, address string) (net.Listener, error)
+	dial   func(ctx context.Context, network, address string) (net.Conn, error)
 	notify func(chan<- os.Signal, ...os.Signal)
 	ignore func(chan<- os.Signal)
 
@@ -31,6 +33,7 @@ func host() process {
 		getenv:    os.Getenv,
 		fips:      fips140.Enabled(),
 		listen:    net.Listen,
+		dial:      (&net.Dialer{}).DialContext,
 		notify:    signal.Notify,
 		ignore:    signal.Stop,
 		processes: "/proc",

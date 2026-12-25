@@ -168,3 +168,12 @@ func (l *loader) ofNoCertificate(place string, public *mldsa.PublicKey, member s
 func date(at time.Time) string {
 	return at.UTC().Format(time.RFC3339)
 }
+
+func Certificate(server policy.Server) (*x509.Certificate, error) {
+	l := &loader{}
+	chain := l.certificates("server.certificate", server.Certificate)
+	if err := errors.Join(l.problems...); err != nil {
+		return nil, err
+	}
+	return chain[0], nil
+}

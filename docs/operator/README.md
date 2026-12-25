@@ -253,9 +253,9 @@ configuration or to a file takes a restart. Keep the clock synchronised: tokens
 and certificates are dated.
 
 Whoever can reach the port can use up its 256 connections, so it must not be
-reachable from untrusted hosts. To see that the core is up, open a TCP
-connection to the port: there is no health service, and a connection closed
-without a byte is not logged.
+reachable from untrusted hosts. There is no health service: to see that
+the core is up, run `magntre-core status <file>` beside it (see
+[Commands](#commands)).
 
 It logs to standard error, one JSON object a line, apart from errors of the gRPC
 library, which are plain text:
@@ -406,6 +406,7 @@ belongs to, or the scope, instead.
 ```sh
 magntre-core serve <file>
 magntre-core check <file>
+magntre-core status <file>
 magntre-core reload [file]
 magntre-core thumbprint < certificate.pem
 magntre-core secret-digest < secret
@@ -422,6 +423,17 @@ ids of the published keys and when each certificate of `server` expires. It
 refuses a server certificate outside its dates, but only prints the date of a CA
 of callers. It does not see the callers' certificates, so it cannot tell that one
 of them has expired. Run it as the user that runs the core.
+
+`status` asks the running core whether it serves the certificate that
+`server.certificate` of the file names. It connects to `server.listen` (on the
+loopback address where that is `0.0.0.0` or `::`), makes a TLS handshake as a
+client without a certificate, and closes: no credential is used, and a check
+that passes is not logged. It exits with 0 and prints when the certificate expires, or with 1
+when nothing answers within five seconds, the certificate is expired, or the
+core presents another one, as it does between replacing the files and
+restarting. It reads only the file and the certificate, not the keys. It does not
+show that a token can be minted. The image has no shell, so a health check of a
+container runs it directly: `/magntre-core status /path/to/the/file`.
 
 `thumbprint` takes one caller certificate in PEM, not a chain and not a CA
 certificate. It must have an ML-DSA-87 key and an ML-DSA-87 signature, and its
