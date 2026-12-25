@@ -18,8 +18,8 @@ import (
 )
 
 const (
-	vectorVersion  = 2
-	vectorDigest   = "aZ9r7Q89MjoGgS07c-0oSGcih_DTVntbnfGdD2rkGn0HDqAzglyICb7EM0VaPjbl"
+	vectorVersion  = 3
+	vectorDigest   = "-gnu7q_roVmCEO60AlVvsYKlVdUjAm50DEUujUbil7-ZtrBfhQjyG-zky_4kJY47"
 	generatedFile  = "../docs/spec/vectors/token.json"
 	signedOutside  = "../docs/spec/vectors/openssl.json"
 	regenerateHint = "run ./dev go test ./token -run TestUpdateVectors -update-vectors"
@@ -35,6 +35,7 @@ type vectorSet struct {
 	Dimensions   Dimensions                `json:"dimensions"`
 	Certificates map[string]string         `json:"certificates"`
 	KeySets      map[string]jsontext.Value `json:"keySets"`
+	KeySetTexts  map[string]string         `json:"keySetTexts,omitzero"`
 	Cases        []vector                  `json:"cases"`
 }
 
@@ -102,7 +103,8 @@ func tableVectors(t *testing.T) vectorSet {
 			"other":     syntax.EncodeBase64(otherCertificate),
 			"authority": syntax.EncodeBase64(authority),
 		},
-		KeySets: map[string]jsontext.Value{},
+		KeySets:     map[string]jsontext.Value{},
+		KeySetTexts: keySetTexts(t),
 	}
 	for name, document := range keySetDocuments(t) {
 		file.KeySets[name] = jsontext.Value(jsonOf(t, document))
@@ -159,6 +161,12 @@ func (s vectorSet) certificate(t *testing.T, name string) []byte {
 func (s vectorSet) run(t *testing.T, v vector) {
 	t.Helper()
 	document, known := s.KeySets[v.KeySet]
+	if text, asText := s.KeySetTexts[v.KeySet]; asText {
+		if known {
+			t.Fatalf("%s: two key sets are named %q", v.Name, v.KeySet)
+		}
+		document, known = jsontext.Value(text), true
+	}
 	if !known {
 		t.Fatalf("%s: no key set is named %q", v.Name, v.KeySet)
 	}

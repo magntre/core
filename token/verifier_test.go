@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"os"
 	"reflect"
 	"regexp"
@@ -118,13 +119,33 @@ func keySetDocuments(t testing.TB) map[string]any {
 	}
 }
 
+func keySetTexts(t testing.TB) map[string]string {
+	t.Helper()
+	keys := `{"keys":[` + jsonOf(t, jwk(testKey().PublicKey())) + `]`
+	return map[string]string{
+		"unknown member":           keys + `,"other":1}`,
+		"surrogate pair":           keys + `,"other":"\ud83d\ude00"}`,
+		"repeated name":            keys + `,"other":{"a":1,"a":2}}`,
+		"repeated name under keys": keys + `,"keys":[]}`,
+		"lone surrogate":           keys + `,"other":"\ud800"}`,
+		"byte order mark":          "\ufeff" + keys + `}`,
+
+		"repeated name in an ignored key":  keys[:len(keys)-1] + `,{"kty":"EC","kty":"EC"}]}`,
+		"lone surrogate in an ignored key": keys[:len(keys)-1] + `,{"kty":"EC","\udc00":1}]}`,
+	}
+}
+
 func (a *attempt) keys(t testing.TB) *KeySet {
 	t.Helper()
-	document, known := keySetDocuments(t)[a.keySet]
+	text, known := keySetTexts(t)[a.keySet]
 	if !known {
-		t.Fatalf("no key set is named %q", a.keySet)
+		document, named := keySetDocuments(t)[a.keySet]
+		if !named {
+			t.Fatalf("no key set is named %q", a.keySet)
+		}
+		text = jsonOf(t, document)
 	}
-	set, err := ParseKeySet([]byte(jsonOf(t, document)), time.Unix(testNow, 0).Add(-a.keySetAge))
+	set, err := ParseKeySet([]byte(text), time.Unix(testNow, 0).Add(-a.keySetAge))
 	if err != nil {
 		return nil
 	}
@@ -428,61 +449,87 @@ func verifierCases(t testing.TB) map[string]struct {
 		"time with a fraction":                {all(without("iat"), rawClaims(t, `"iat":1800000000.0`)), ReasonMalformed},
 		"time with an exponent":               {all(without("iat"), rawClaims(t, `"iat":1.8e9`)), ReasonMalformed},
 		"claims not in UTF-8":                 {rawClaims(t, "\"extra\":\"\xff\""), ReasonMalformed},
-		"empty entry":                         {authorization(""), ReasonMalformed},
-		"8193 bytes":                          {sizedTo(t, 8193), ReasonMalformed},
-		"two parts":                           {edited(func(c string) string { return c[:strings.LastIndexByte(c, '.')] }), ReasonMalformed},
-		"four parts":                          {edited(func(c string) string { return c + ".AA" }), ReasonMalformed},
-		"padding":                             {part(2, func(v string) string { return v + "==" }), ReasonMalformed},
-		"line break":                          {part(1, func(v string) string { return v[:4] + "\n" + v[4:] }), ReasonMalformed},
-		"carriage return":                     {part(2, func(v string) string { return v + "\r" }), ReasonMalformed},
-		"trailing bits":                       {part(2, trailingBits), ReasonMalformed},
-		"standard alphabet":                   {part(2, func(v string) string { return "+" + v[1:] }), ReasonMalformed},
-		"extra header member":                 {headerMember("crit", "x"), ReasonMalformed},
-		"header member case":                  {func(a *attempt) { a.header["Alg"] = a.header["alg"]; delete(a.header, "alg") }, ReasonMalformed},
-		"no typ":                              {func(a *attempt) { delete(a.header, "typ") }, ReasonMalformed},
-		"wrong typ":                           {headerMember("typ", "JWT"), ReasonMalformed},
-		"alg none":                            {all(headerMember("alg", "none"), func(a *attempt) { a.signature = func([]byte) []byte { return nil } }), ReasonMalformed},
-		"alg HS384":                           {headerMember("alg", "HS384"), ReasonMalformed},
-		"alg ES384":                           {headerMember("alg", "ES384"), ReasonMalformed},
-		"alg ML-DSA-65":                       {headerMember("alg", "ML-DSA-65"), ReasonMalformed},
-		"null kid":                            {headerMember("kid", nil), ReasonMalformed},
-		"number kid":                          {headerMember("kid", 1), ReasonMalformed},
-		"duplicate header member":             {func(a *attempt) { a.rawHeader = strings.Replace(jsonOf(t, a.header), "{", `{"alg":"ML-DSA-87",`, 1) }, ReasonMalformed},
-		"null header":                         {func(a *attempt) { a.rawHeader = "null" }, ReasonMalformed},
-		"unknown kid":                         {unknownKey, ReasonUnknownKey},
-		"signature of other text":             {otherSignature, ReasonBadSignature},
-		"one signature bit changed":           {part(2, flippedBit), ReasonBadSignature},
-		"claims changed later":                {part(1, otherTenant), ReasonBadSignature},
-		"empty signature":                     {func(a *attempt) { a.signature = func([]byte) []byte { return nil } }, ReasonBadSignature},
-		"null payload":                        {func(a *attempt) { a.rawClaims = "null" }, ReasonMalformed},
-		"array payload":                       {func(a *attempt) { a.rawClaims = "[]" }, ReasonMalformed},
-		"trailing text":                       {func(a *attempt) { a.rawClaims = jsonOf(t, a.claims) + "x" }, ReasonMalformed},
-		"duplicate claim":                     {rawClaims(t, `"tenant":"tenant-2"`), ReasonMalformed},
-		"duplicate claim under an escape":     {rawClaims(t, `"\u0074enant":"tenant-2"`), ReasonMalformed},
-		"no alg":                              {func(a *attempt) { delete(a.header, "alg") }, ReasonMalformed},
-		"no kid":                              {func(a *attempt) { delete(a.header, "kid") }, ReasonMalformed},
-		"duplicate unknown member":            {rawClaims(t, `"extra":{"a":1,"a":2}`), ReasonMalformed},
-		"audience array":                      {claim("aud", []string{testAudience}), ReasonMalformed},
-		"string time":                         {claim("iat", "1800000000"), ReasonMalformed},
-		"no methods listed":                   {claim("methods", []string{}), ReasonMalformed},
-		"seventeen methods":                   {claim("methods", slices.Repeat([]string{testMethod}, 17)), ReasonMalformed},
-		"bad method path":                     {claim("methods", []string{testMethod, "/a.S/1M"}), ReasonMalformed},
-		"null cnf":                            {cnf(nil), ReasonMalformed},
-		"empty cnf":                           {cnf(map[string]any{}), ReasonMalformed},
-		"cnf string":                          {cnf(thumbprintOf(certificate)), ReasonMalformed},
-		"empty thumbprint":                    {cnf(map[string]any{"x5t#S384": ""}), ReasonMalformed},
-		"null thumbprint":                     {cnf(map[string]any{"x5t#S384": nil}), ReasonMalformed},
-		"short thumbprint":                    {cnf(map[string]any{"x5t#S384": "AA"}), ReasonMalformed},
-		"another confirmation":                {cnf(map[string]any{"x5t#S384": thumbprintOf(certificate), "jkt": "x"}), ReasonMalformed},
-		"no lifetime":                         {claim("exp", testNow), ReasonBadLifetime},
-		"unbound over 60 seconds":             {claim("exp", testNow+61), ReasonBadLifetime},
-		"bound over 300 seconds":              {all(bound, claim("exp", testNow+301)), ReasonBadLifetime},
-		"expired":                             {expired, ReasonExpired},
-		"not yet valid":                       {early, ReasonNotYetValid},
-		"wrong issuer":                        {wrongIssuer, ReasonWrongIssuer},
-		"wrong audience":                      {wrongAudience, ReasonWrongAudience},
-		"no certificate":                      {unpresented, ReasonBindingMismatch},
-		"another certificate":                 {all(bound, func(a *attempt) { a.connection = verified(otherCertificate) }), ReasonBindingMismatch},
+		"lone surrogate in an unknown claim":  {rawClaims(t, `"extra":"\ud800"`), ReasonMalformed},
+		"lone surrogate in the subject": {func(a *attempt) {
+			a.rawClaims = strings.Replace(jsonOf(t, a.claims), `"sub":"`, `"sub":"\ud800`, 1)
+		}, ReasonMalformed},
+		"surrogate written as bytes":           {rawClaims(t, "\"extra\":\"\xed\xa0\x80\""), ReasonMalformed},
+		"lone surrogate in a claim name":       {rawClaims(t, `"\udc00":1`), ReasonMalformed},
+		"surrogate pair in an unknown claim":   {rawClaims(t, `"extra":"\ud83d\ude00"`), ""},
+		"unknown claim with a huge number":     {rawClaims(t, `"extra":1e999`), ""},
+		"byte order mark before the header":    {func(a *attempt) { a.rawHeader = "\ufeff" + jsonOf(t, a.header) }, ReasonMalformed},
+		"byte order mark before the claims":    {func(a *attempt) { a.rawClaims = "\ufeff" + jsonOf(t, a.claims) }, ReasonMalformed},
+		"expiry past the integer range":        {all(without("exp"), rawClaims(t, `"exp":9223372036854775808`)), ReasonMalformed},
+		"time before the integer range":        {all(without("iat"), rawClaims(t, `"iat":-9223372036854775809`)), ReasonMalformed},
+		"largest times":                        {all(claim("iat", int64(math.MaxInt64-60)), claim("exp", int64(math.MaxInt64))), ReasonNotYetValid},
+		"smallest times":                       {all(claim("iat", int64(math.MinInt64)), claim("exp", int64(math.MinInt64+60))), ReasonExpired},
+		"repeated name in an ignored key":      {keys("repeated name in an ignored key"), ReasonKeySetUnavailable},
+		"lone surrogate in an ignored key":     {keys("lone surrogate in an ignored key"), ReasonKeySetUnavailable},
+		"unknown claim past the integer range": {rawClaims(t, `"extra":18446744073709551616`), ""},
+		"lone surrogate in the header": {func(a *attempt) {
+			a.rawHeader = strings.Replace(jsonOf(t, a.header), `"kid":"`, `"kid":"\ud800`, 1)
+		}, ReasonMalformed},
+		"unknown member in the key set":      {keys("unknown member"), ""},
+		"surrogate pair in the key set":      {keys("surrogate pair"), ""},
+		"repeated name in the key set":       {keys("repeated name"), ReasonKeySetUnavailable},
+		"keys twice in the key set":          {keys("repeated name under keys"), ReasonKeySetUnavailable},
+		"lone surrogate in the key set":      {keys("lone surrogate"), ReasonKeySetUnavailable},
+		"byte order mark before the key set": {keys("byte order mark"), ReasonKeySetUnavailable},
+		"empty entry":                        {authorization(""), ReasonMalformed},
+		"8193 bytes":                         {sizedTo(t, 8193), ReasonMalformed},
+		"two parts":                          {edited(func(c string) string { return c[:strings.LastIndexByte(c, '.')] }), ReasonMalformed},
+		"four parts":                         {edited(func(c string) string { return c + ".AA" }), ReasonMalformed},
+		"padding":                            {part(2, func(v string) string { return v + "==" }), ReasonMalformed},
+		"line break":                         {part(1, func(v string) string { return v[:4] + "\n" + v[4:] }), ReasonMalformed},
+		"carriage return":                    {part(2, func(v string) string { return v + "\r" }), ReasonMalformed},
+		"trailing bits":                      {part(2, trailingBits), ReasonMalformed},
+		"standard alphabet":                  {part(2, func(v string) string { return "+" + v[1:] }), ReasonMalformed},
+		"extra header member":                {headerMember("crit", "x"), ReasonMalformed},
+		"header member case":                 {func(a *attempt) { a.header["Alg"] = a.header["alg"]; delete(a.header, "alg") }, ReasonMalformed},
+		"no typ":                             {func(a *attempt) { delete(a.header, "typ") }, ReasonMalformed},
+		"wrong typ":                          {headerMember("typ", "JWT"), ReasonMalformed},
+		"alg none":                           {all(headerMember("alg", "none"), func(a *attempt) { a.signature = func([]byte) []byte { return nil } }), ReasonMalformed},
+		"alg HS384":                          {headerMember("alg", "HS384"), ReasonMalformed},
+		"alg ES384":                          {headerMember("alg", "ES384"), ReasonMalformed},
+		"alg ML-DSA-65":                      {headerMember("alg", "ML-DSA-65"), ReasonMalformed},
+		"null kid":                           {headerMember("kid", nil), ReasonMalformed},
+		"number kid":                         {headerMember("kid", 1), ReasonMalformed},
+		"duplicate header member":            {func(a *attempt) { a.rawHeader = strings.Replace(jsonOf(t, a.header), "{", `{"alg":"ML-DSA-87",`, 1) }, ReasonMalformed},
+		"null header":                        {func(a *attempt) { a.rawHeader = "null" }, ReasonMalformed},
+		"unknown kid":                        {unknownKey, ReasonUnknownKey},
+		"signature of other text":            {otherSignature, ReasonBadSignature},
+		"one signature bit changed":          {part(2, flippedBit), ReasonBadSignature},
+		"claims changed later":               {part(1, otherTenant), ReasonBadSignature},
+		"empty signature":                    {func(a *attempt) { a.signature = func([]byte) []byte { return nil } }, ReasonBadSignature},
+		"null payload":                       {func(a *attempt) { a.rawClaims = "null" }, ReasonMalformed},
+		"array payload":                      {func(a *attempt) { a.rawClaims = "[]" }, ReasonMalformed},
+		"trailing text":                      {func(a *attempt) { a.rawClaims = jsonOf(t, a.claims) + "x" }, ReasonMalformed},
+		"duplicate claim":                    {rawClaims(t, `"tenant":"tenant-2"`), ReasonMalformed},
+		"duplicate claim under an escape":    {rawClaims(t, `"\u0074enant":"tenant-2"`), ReasonMalformed},
+		"no alg":                             {func(a *attempt) { delete(a.header, "alg") }, ReasonMalformed},
+		"no kid":                             {func(a *attempt) { delete(a.header, "kid") }, ReasonMalformed},
+		"duplicate unknown member":           {rawClaims(t, `"extra":{"a":1,"a":2}`), ReasonMalformed},
+		"audience array":                     {claim("aud", []string{testAudience}), ReasonMalformed},
+		"string time":                        {claim("iat", "1800000000"), ReasonMalformed},
+		"no methods listed":                  {claim("methods", []string{}), ReasonMalformed},
+		"seventeen methods":                  {claim("methods", slices.Repeat([]string{testMethod}, 17)), ReasonMalformed},
+		"bad method path":                    {claim("methods", []string{testMethod, "/a.S/1M"}), ReasonMalformed},
+		"null cnf":                           {cnf(nil), ReasonMalformed},
+		"empty cnf":                          {cnf(map[string]any{}), ReasonMalformed},
+		"cnf string":                         {cnf(thumbprintOf(certificate)), ReasonMalformed},
+		"empty thumbprint":                   {cnf(map[string]any{"x5t#S384": ""}), ReasonMalformed},
+		"null thumbprint":                    {cnf(map[string]any{"x5t#S384": nil}), ReasonMalformed},
+		"short thumbprint":                   {cnf(map[string]any{"x5t#S384": "AA"}), ReasonMalformed},
+		"another confirmation":               {cnf(map[string]any{"x5t#S384": thumbprintOf(certificate), "jkt": "x"}), ReasonMalformed},
+		"no lifetime":                        {claim("exp", testNow), ReasonBadLifetime},
+		"unbound over 60 seconds":            {claim("exp", testNow+61), ReasonBadLifetime},
+		"bound over 300 seconds":             {all(bound, claim("exp", testNow+301)), ReasonBadLifetime},
+		"expired":                            {expired, ReasonExpired},
+		"not yet valid":                      {early, ReasonNotYetValid},
+		"wrong issuer":                       {wrongIssuer, ReasonWrongIssuer},
+		"wrong audience":                     {wrongAudience, ReasonWrongAudience},
+		"no certificate":                     {unpresented, ReasonBindingMismatch},
+		"another certificate":                {all(bound, func(a *attempt) { a.connection = verified(otherCertificate) }), ReasonBindingMismatch},
 		"unverified certificate": {all(bound, func(a *attempt) {
 			a.connection = tls.ConnectionState{PeerCertificates: []*x509.Certificate{{Raw: certificate}}}
 		}), ReasonBindingMismatch},
