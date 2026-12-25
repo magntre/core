@@ -74,7 +74,7 @@ fails verification; the specification lists that under
 
 ## Changing them
 
-`token.json` is written from the case table in `token/verifier_test.go` with
+`token.json` is written from the case table in `internal/tokencases` with
 fresh keys, and CI only reads it:
 
     ./dev go test ./token -run TestUpdateVectors -update-vectors

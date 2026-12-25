@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/magntre/core/internal/syntax"
+	"github.com/magntre/core/internal/tokencases"
 )
 
 const (
@@ -55,19 +56,19 @@ func inVectors(connection tls.ConnectionState) bool {
 	return len(connection.VerifiedChains) > 0 || len(connection.PeerCertificates) == 0
 }
 
-func vectorOf(t *testing.T, name string, a *attempt, reason Reason) vector {
+func vectorOf(t *testing.T, name string, a *tokencases.Attempt, reason Reason) vector {
 	t.Helper()
-	request := a.request(t)
+	request := a.Request()
 	made := vector{
 		Name:          name,
 		Authorization: request.Authorization,
 		Method:        request.Method,
-		Object:        a.object,
-		KeySet:        a.keySet,
-		KeySetAge:     int64(a.keySetAge / time.Second),
+		Object:        a.Object,
+		KeySet:        a.KeySet,
+		KeySetAge:     int64(a.KeySetAge / time.Second),
 		Reason:        reason,
 	}
-	if chains := a.connection.VerifiedChains; len(chains) > 0 {
+	if chains := a.Connection.VerifiedChains; len(chains) > 0 {
 		switch leaf := chains[0][0].Raw; {
 		case bytes.Equal(leaf, certificate):
 			made.Certificate = "caller"
@@ -80,7 +81,7 @@ func vectorOf(t *testing.T, name string, a *attempt, reason Reason) vector {
 	if reason == "" {
 		known := map[string]any{}
 		for _, claim := range []string{"iss", "aud", "sub", "tenant", "methods", "iat", "exp", "jti", "cnf", "only"} {
-			if value, present := a.claims[claim]; present {
+			if value, present := a.Claims[claim]; present {
 				known[claim] = value
 			}
 		}
@@ -109,12 +110,11 @@ func tableVectors(t *testing.T) vectorSet {
 	for name, document := range keySetDocuments(t) {
 		file.KeySets[name] = jsontext.Value(jsonOf(t, document))
 	}
-	cases := verifierCases(t)
+	cases := tokencases.Table(setup())
 	for _, name := range slices.Sorted(maps.Keys(cases)) {
-		a := newAttempt(t)
-		cases[name].change(a)
-		if inVectors(a.connection) {
-			file.Cases = append(file.Cases, vectorOf(t, name, a, cases[name].want))
+		a := setup().Attempt(cases[name])
+		if inVectors(a.Connection) {
+			file.Cases = append(file.Cases, vectorOf(t, name, a, Reason(cases[name].Want)))
 		}
 	}
 	return file
