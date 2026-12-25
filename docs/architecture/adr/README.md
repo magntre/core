@@ -35,3 +35,4 @@ Status: proposed | accepted (date) | accepted (date), partly superseded by NNNN 
 - [0009](0009-the-configuration-is-read-again-on-a-signal.md): The configuration is read again on a signal
 - [0010](0010-grants-can-hold-a-caller-to-some-values.md): Grants can hold a caller to some values
 - [0011](0011-what-a-verifier-reads-as-json.md): What a verifier reads as JSON
+- [0012](0012-what-a-target-refuses-and-counts.md): What a target refuses, and which fetches it counts

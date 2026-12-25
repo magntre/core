@@ -24,11 +24,16 @@ These rules hold for every connection to the core and between plugins.
 - There are three separate CAs: one for the core's server certificate, which
   issues nothing else, one for plugin server certificates and one for caller
   certificates. Server certificates are for server authentication only, caller
-  certificates for client authentication only.
+  certificates for client authentication only: a caller's own certificate is not
+  marked as a CA by its basic constraints, and it has the extended key usage
+  extension with client authentication and nothing else.
 - Whoever connects to the core verifies its certificate and name.
 - A target accepts only TLS connections. It asks for the caller's certificate
   and verifies one that is presented against the CA of caller certificates. It
   accepts a connection without one, on which only a token without `cnf` passes.
+  It refuses the connection, in the handshake, when the certificate presented
+  does not verify against that CA, is outside its dates or breaks these rules,
+  and never goes on as if none had been presented.
 - Before a caller sends a token, it verifies the target's server certificate
   against the CA of plugin server certificates, and its name against the host it
   connected to.
@@ -258,9 +263,12 @@ A verifier:
   of up to 30 seconds;
 - fetches again on an unknown `kid`, at most once in 30 seconds, and checks the
   token against the new set; when no fetch is allowed, the answer is
-  `UNKNOWN_KEY`;
+  `UNKNOWN_KEY`. Only a fetch made for an unknown `kid` counts toward this,
+  whether or not it succeeds, from the time it starts. A scheduled fetch and one
+  tried again after a failure do not count;
 - has one fetch in progress at a time, with a timeout of at most 10 seconds,
-  and a call that needs it waits no longer than its own deadline;
+  and a call that needs it waits no longer than its own deadline, starting none
+  of its own;
 - keeps the last good set when a fetch fails, and tries again after at least 1
   and at most 30 seconds, waiting longer after each failure, by a random amount;
 - MUST NOT use a set that is no longer usable.
@@ -273,11 +281,21 @@ To change the signing key, the operator publishes the new public key, waits at
 least 10 minutes, signs with the new key, and keeps the old public key published
 for at least 6 minutes more. A key that is no longer safe is instead removed
 and replaced at once: verifiers fetch the new key when a token names it, and
-tokens signed with the removed one stop passing within 10 minutes.
+tokens signed with the removed one stop passing within 10 minutes. A verifier
+that fetched for an unknown `kid` shortly before the replacement answers
+`UNKNOWN_KEY` to tokens of the new key until it may fetch again, at most 30
+seconds later, so a caller's one retry can be refused too.
 
 ## Conformance
 
 A verifier conforms when it follows this document and passes every case of the
 [published test vectors](vectors/README.md). A case names the expected reason, so a verifier that
 refuses a token for another reason fails it. The vectors cannot exercise TLS or
-key fetching against a live core; the conformance runner does.
+key fetching against a live core; the conformance runner does. Among what has to
+be checked against a running target:
+
+- a call with two `authorization` entries is refused as `MALFORMED`, also where
+  a gRPC library hands over only the first;
+- a connection is refused when its certificate is from another CA, is a CA
+  certificate or has another extended key usage;
+- a second connection does not resume the first.
