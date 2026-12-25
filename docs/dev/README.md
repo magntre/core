@@ -69,8 +69,10 @@ Docker.
 
 The documentation site publishes `docs/operator`, under the rules in
 `docs/page-contract.md` of `magntre/magntre.github.io`, and builds nothing while
-a page breaks them. A test in `internal/operatordocs` holds the folder to those
-rules, except that a relative link may lead to any file of this repository.
+a page breaks them. A test in `internal/operatordocs` checks the folder against
+those rules, but not all of them: it lets a link lead to a directory or to an
+image outside the folder, and does not look for email addresses or home
+directory paths.
 
 ## Dependency updates
 
