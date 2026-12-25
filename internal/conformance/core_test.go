@@ -137,7 +137,7 @@ func TestCoreRecordsWhatARegistrationPresented(t *testing.T) {
 			if status.Code(err) != test.code {
 				t.Fatalf("answered %v, want %v", status.Code(err), test.code)
 			}
-			made := p.core.registered()
+			made, _ := p.core.registered()
 			test.want.target = "a-target"
 			if len(made) != 1 || made[0] != test.want {
 				t.Errorf("recorded %+v, want %+v", made, test.want)

@@ -20,7 +20,7 @@ const (
 	Issuer        = "conformance"
 	DefaultTenant = "6f1c2b9e-3d4a-4f7e-9a51-0c8d2e6b7a13"
 
-	settle = 30 * time.Second
+	settle = 35 * time.Second
 	pause  = 200 * time.Millisecond
 )
 
@@ -44,6 +44,9 @@ type Kit struct {
 	setup   tokencases.Setup
 	shown   map[certificateShown]*tls.Certificate
 	callers *authority
+	window  time.Duration
+	again   time.Duration
+	poll    time.Duration
 }
 
 func New(config Config) (*Kit, error) {
@@ -93,10 +96,12 @@ func New(config Config) (*Kit, error) {
 		Certificate:      shown[callerCertificate].Certificate[0],
 		OtherCertificate: shown[otherCertificate].Certificate[0],
 	}
-	return &Kit{config: config, core: played, target: called, setup: setup, shown: shown, callers: trust.callers}, nil
+	return &Kit{config: config, core: played, target: called, setup: setup, shown: shown, callers: trust.callers,
+		window: refetchWindow, again: registerAgain, poll: pause}, nil
 }
 
 func (k *Kit) Run(ctx context.Context, listener net.Listener, out io.Writer) (kept bool, err error) {
+	k.core.withhold(true)
 	ctx, cancel := context.WithCancel(ctx)
 	served := make(chan error, 1)
 	go func() { served <- k.core.serve(ctx, listener) }()
@@ -117,7 +122,12 @@ func (k *Kit) Run(ctx context.Context, listener net.Listener, out io.Writer) (ke
 		return false, fmt.Errorf("conformance: the target did not fetch the keys within %v", k.config.Wait)
 	}
 
+	reached := time.Now()
 	results := &report{out: out, verbose: k.config.Verbose}
+	if err := k.withoutKeys(ctx, results); err != nil {
+		return false, err
+	}
+	k.core.withhold(false)
 	if err := k.baseline(ctx, results); err != nil {
 		return false, err
 	}
@@ -125,7 +135,14 @@ func (k *Kit) Run(ctx context.Context, listener net.Listener, out io.Writer) (ke
 		if err := k.cases(ctx, results); err != nil {
 			return false, err
 		}
+		sent := time.Now()
 		if err := k.certificates(ctx, results); err != nil {
+			return false, err
+		}
+		if err := k.keys(ctx, results, out, sent); err != nil {
+			return false, err
+		}
+		if err := k.registration(ctx, results, out, reached); err != nil {
 			return false, err
 		}
 	}

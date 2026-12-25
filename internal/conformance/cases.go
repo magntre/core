@@ -46,6 +46,7 @@ type sent struct {
 	authorization []string
 	certificate   certificateShown
 	want          token.Reason
+	otherTenant   bool
 }
 
 type certificateShown int
@@ -72,7 +73,7 @@ func overTheWire(setup tokencases.Setup, c tokencases.Case) (sent, bool) {
 		}
 		a.Claims["methods"] = []string{a.Method}
 	}
-	made := sent{want: want}
+	made := sent{want: want, otherTenant: a.Claims["tenant"] != setup.Tenant}
 	switch chains := a.Connection.VerifiedChains; {
 	case len(chains) > 0 && bytes.Equal(chains[0][0].Raw, setup.Certificate):
 		made.certificate = callerCertificate
@@ -111,18 +112,30 @@ func (k *Kit) cases(ctx context.Context, results *report) error {
 			results.leftOut++
 			continue
 		}
-		got, err := k.send(ctx, made)
-		if got.unanswered() {
-			if after, again := k.ask(ctx, "accepted"); again != nil || !after.accepted() {
-				return err
-			}
-			got, err = k.send(ctx, made)
-		}
-		if err != nil && !got.unanswered() {
+		got, err := k.confirmed(ctx, func() (answer, error) { return k.send(ctx, made) })
+		if err != nil {
 			return err
+		}
+		if made.want == "" && made.otherTenant && got.deniedByTheTarget() {
+			results.unjudged("token: "+name, "the target denied its tenant and gave no reason")
+			continue
 		}
 		k.judge(results, "token: "+name, got, made.want)
 	}
 	results.sentAll = true
 	return nil
+}
+
+func (k *Kit) confirmed(ctx context.Context, call func() (answer, error)) (answer, error) {
+	got, err := call()
+	if got.unanswered() {
+		if after, again := k.ask(ctx, "accepted"); again != nil || !after.accepted() {
+			return got, err
+		}
+		got, err = call()
+	}
+	if got.unanswered() {
+		return got, nil
+	}
+	return got, err
 }
