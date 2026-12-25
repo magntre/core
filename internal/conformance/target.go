@@ -138,9 +138,13 @@ func (t *target) noAnswer(ctx context.Context, code codes.Code) error {
 	return ended
 }
 
-func (t *target) call(ctx context.Context, authorization []string) (answer, error) {
+func (t *target) call(ctx context.Context, authorization []string, certificate *tls.Certificate) (answer, error) {
+	config := t.tls.Clone()
+	if certificate != nil {
+		config.GetClientCertificate = func(*tls.CertificateRequestInfo) (*tls.Certificate, error) { return certificate, nil }
+	}
 	connection, err := grpc.NewClient("passthrough:///"+t.address,
-		grpc.WithTransportCredentials(credentials.NewTLS(t.tls)),
+		grpc.WithTransportCredentials(credentials.NewTLS(config)),
 		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return t.dial(ctx) }))
 	if err != nil {
 		return answer{}, fmt.Errorf("conformance: the client of the target: %w", err)
