@@ -29,15 +29,18 @@ const (
 	clientPreface = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n\x00\x00\x00\x04\x00\x00\x00\x00\x00"
 )
 
+var errSilent = errors.New("conformance: the target neither answered nor closed a connection")
+
 var reasonShape = regexp.MustCompile(`^[A-Z_]{1,40}$`)
 
 type Dialer func(ctx context.Context) (net.Conn, error)
 
 type target struct {
-	address string
-	method  string
-	tls     *tls.Config
-	dial    Dialer
+	address  string
+	method   string
+	tls      *tls.Config
+	dial     Dialer
+	patience time.Duration
 }
 
 func newTarget(address, method string, authorities *x509.CertPool, dial Dialer) (*target, error) {
@@ -45,7 +48,7 @@ func newTarget(address, method string, authorities *x509.CertPool, dial Dialer) 
 	if err != nil || host == "" {
 		return nil, fmt.Errorf("conformance: %q is not the host and port of a target", address)
 	}
-	return &target{address: address, method: method, dial: dial, tls: &tls.Config{
+	return &target{address: address, method: method, dial: dial, patience: callTimeout, tls: &tls.Config{
 		MinVersion:             tls.VersionTLS13,
 		CurvePreferences:       []tls.CurveID{tls.MLKEM1024},
 		SessionTicketsDisabled: true,
@@ -66,27 +69,43 @@ func checkTarget(connection tls.ConnectionState) error {
 	return refused
 }
 
-func (t *target) connect(ctx context.Context) error {
-	ctx, cancel := context.WithTimeout(ctx, callTimeout)
+func (t *target) presenting(certificate *tls.Certificate) *tls.Config {
+	config := t.tls.Clone()
+	if certificate != nil {
+		config.GetClientCertificate = func(*tls.CertificateRequestInfo) (*tls.Certificate, error) { return certificate, nil }
+	}
+	return config
+}
+
+func (t *target) probe(ctx context.Context, config *tls.Config) (state tls.ConnectionState, refusal, err error) {
+	ctx, cancel := context.WithTimeout(ctx, t.patience)
 	defer cancel()
 	raw, err := t.dial(ctx)
 	if err != nil {
-		return err
+		return tls.ConnectionState{}, nil, err
 	}
-	connection := tls.Client(raw, t.tls)
+	connection := tls.Client(raw, config)
 	defer func() { _ = connection.Close() }()
 	deadline, _ := ctx.Deadline()
 	if err := connection.SetDeadline(deadline); err != nil {
-		return err
+		return tls.ConnectionState{}, nil, err
 	}
-	if err := connection.HandshakeContext(ctx); err != nil {
-		return err
+	if refusal = connection.HandshakeContext(ctx); refusal == nil {
+		_, refusal = connection.Write([]byte(clientPreface))
 	}
-	if _, err := connection.Write([]byte(clientPreface)); err != nil {
-		return err
+	if refusal == nil {
+		_, refusal = io.ReadFull(connection, make([]byte, 1))
 	}
-	_, err = io.ReadFull(connection, make([]byte, 1))
-	return err
+	var slow net.Error
+	if errors.As(refusal, &slow) && slow.Timeout() {
+		return tls.ConnectionState{}, nil, fmt.Errorf("%w: %w", errSilent, refusal)
+	}
+	return connection.ConnectionState(), refusal, nil
+}
+
+func (t *target) connect(ctx context.Context) error {
+	_, refusal, err := t.probe(ctx, t.tls)
+	return errors.Join(err, refusal)
 }
 
 type answer struct {
@@ -139,19 +158,15 @@ func (t *target) noAnswer(ctx context.Context, code codes.Code) error {
 }
 
 func (t *target) call(ctx context.Context, authorization []string, certificate *tls.Certificate) (answer, error) {
-	config := t.tls.Clone()
-	if certificate != nil {
-		config.GetClientCertificate = func(*tls.CertificateRequestInfo) (*tls.Certificate, error) { return certificate, nil }
-	}
 	connection, err := grpc.NewClient("passthrough:///"+t.address,
-		grpc.WithTransportCredentials(credentials.NewTLS(config)),
+		grpc.WithTransportCredentials(credentials.NewTLS(t.presenting(certificate))),
 		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return t.dial(ctx) }))
 	if err != nil {
 		return answer{}, fmt.Errorf("conformance: the client of the target: %w", err)
 	}
 	defer func() { _ = connection.Close() }()
 	run := ctx
-	ctx, cancel := context.WithTimeout(ctx, callTimeout)
+	ctx, cancel := context.WithTimeout(ctx, t.patience)
 	defer cancel()
 	for _, value := range authorization {
 		ctx = metadata.AppendToOutgoingContext(ctx, "authorization", value)

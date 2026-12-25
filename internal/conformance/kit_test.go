@@ -55,6 +55,7 @@ func (k keys) Refresh(context.Context) *token.KeySet { return k.set }
 type fake struct {
 	authority *authority
 	listener  *bufconn.Listener
+	lax       bool
 }
 
 func newFake(t *testing.T) fake {
@@ -86,6 +87,10 @@ func (f fake) start(t *testing.T, dir string, core *bufconn.Listener, judged jud
 	config, err := tlsprofile.Server(certificate, pool("caller-ca.pem"))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if f.lax {
+		config = &tls.Config{Certificates: []tls.Certificate{certificate}, ClientAuth: tls.RequestClientCert,
+			CurvePreferences: []tls.CurveID{tls.MLKEM1024, tls.X25519MLKEM768}}
 	}
 
 	connection, err := grpc.NewClient("passthrough:///core",
@@ -193,7 +198,7 @@ func TestATargetThatKeepsTheRulesPasses(t *testing.T) {
 	}
 	for _, want := range []string{"ok    a good token is accepted", "ok    a call without a token is refused",
 		"ok    token: another certificate", "ok    token: method not listed", "ok    token: 8192 bytes",
-		"ok    token: just expired", "checked 194, failed 0",
+		"ok    token: just expired", "ok    a refused connection cannot be resumed", "checked 206, failed 0",
 		"token cases that cannot be sent from outside: 47\n"} {
 		if !strings.Contains(output, want) {
 			t.Errorf("no %q in\n%s", want, output)
@@ -284,6 +289,94 @@ func TestATargetThatBreaksARuleFailsThatCase(t *testing.T) {
 	} {
 		if kept || err != nil || !strings.Contains(output, want) {
 			t.Errorf("kept %v, %v\n%s", kept, err, output)
+		}
+	}
+}
+
+func TestATargetWithLaxTLSFailsTheConnectionChecks(t *testing.T) {
+	t.Parallel()
+	target := newFake(t)
+	target.lax = true
+	dir := t.TempDir()
+	kit, err := New(Config{
+		Dir:         dir,
+		CoreHost:    coreHost,
+		Target:      targetHost + ":443",
+		TargetCA:    target.authority.pool(),
+		Audience:    "a-target",
+		Tenant:      DefaultTenant,
+		Method:      method,
+		Wait:        time.Second,
+		DialsTarget: func(ctx context.Context) (net.Conn, error) { return target.listener.DialContext(ctx) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	core := bufconn.Listen(64 << 10)
+	served := make(chan error, 1)
+	go func() { served <- kit.core.serve(t.Context(), core) }()
+	t.Cleanup(func() {
+		if err := <-served; err != nil {
+			t.Error(err)
+		}
+	})
+	target.start(t, dir, core, faithful)
+	var out bytes.Buffer
+	if err := kit.certificates(t.Context(), &report{out: &out, verbose: true}); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"FAIL  a certificate from another CA is refused: want no answer, got OK",
+		"FAIL  a certificate that has expired is refused: want no answer, got OK",
+		"FAIL  a certificate that is not yet valid is refused: want no answer, got OK",
+		"FAIL  a certificate that is a CA certificate is refused: want no answer, got OK",
+		"FAIL  a certificate for server authentication is refused: want no answer, got OK",
+		"FAIL  a certificate for client and server authentication is refused: want no answer, got OK",
+		"FAIL  a certificate without an extended key usage is refused: want no answer, got OK",
+		"FAIL  a certificate with a key that is not ML-DSA-87 is refused: want no answer, got OK",
+		"FAIL  a connection with another key exchange group is refused: the target completed the handshake",
+		"FAIL  a second connection does not resume the first: the second connection resumed the first",
+		"FAIL  a refused connection cannot be resumed",
+		"ok    a good token is still accepted",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("no %q in\n%s", want, out.String())
+		}
+	}
+}
+
+func TestATargetThatStaysSilentBreaksTheConnectionChecks(t *testing.T) {
+	t.Parallel()
+	kit, err := New(Config{
+		Dir:      t.TempDir(),
+		CoreHost: coreHost,
+		Target:   targetHost + ":443",
+		TargetCA: x509.NewCertPool(),
+		Audience: "a-target",
+		Tenant:   DefaultTenant,
+		Method:   method,
+		Wait:     time.Second,
+		DialsTarget: func(context.Context) (net.Conn, error) {
+			near, _ := net.Pipe()
+			return near, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	kit.target.patience = 50 * time.Millisecond
+	var out bytes.Buffer
+	if err := kit.certificates(t.Context(), &report{out: &out}); !errors.Is(err, errSilent) {
+		t.Errorf("want the last check to be one that cannot be made, got %v", err)
+	}
+	for _, want := range []string{
+		"FAIL  a certificate from another CA is refused: the target did not close the connection",
+		"FAIL  a connection with another key exchange group is refused: the target neither answered",
+		"FAIL  a second connection does not resume the first: the target neither answered",
+		"FAIL  a refused connection cannot be resumed: the target neither answered",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("no %q in\n%s", want, out.String())
 		}
 	}
 }

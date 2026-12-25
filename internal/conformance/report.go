@@ -10,7 +10,7 @@ var unchecked = []string{
 	"restrictions that the target enforces, and methods other than the one given",
 	"tokens that no header can carry, as one with a line break",
 	"the fetching, age and rotation of keys",
-	"the certificates that a target refuses",
+	"TLS 1.2, early data, the cipher suite, the certificates further up a chain, and what is logged",
 	"registration",
 }
 
@@ -41,7 +41,7 @@ func (r *report) end() {
 	if r.sentAll {
 		fmt.Fprintf(r.out, "token cases that cannot be sent from outside: %d\n", r.leftOut)
 	} else {
-		fmt.Fprintln(r.out, "no token case was sent, because a first check failed")
+		fmt.Fprintln(r.out, "no token case or connection check was run, because a first check failed")
 	}
 	fmt.Fprintln(r.out, "not checked by this version of the kit:")
 	for _, what := range unchecked {

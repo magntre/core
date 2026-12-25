@@ -6,7 +6,9 @@ target keeps the rules of [the token specification](../../docs/spec/token.md).
 It first checks that a good token is accepted and that a call without one is
 refused as `MISSING_TOKEN`. Then it sends the tokens that a target must accept
 or refuse, some of them on a connection with a caller certificate, and expects
-the reason and status of the specification. The end of the output says what is
+the reason and status of the specification. Last it connects with caller
+certificates that a target must refuse, expecting no answer and no HTTP/2
+session, offers another key exchange group, and tries to resume a connection. The end of the output says what is
 not checked.
 
 ## Running it

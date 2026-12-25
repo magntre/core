@@ -72,7 +72,11 @@ func (a *authority) write(path string) error {
 }
 
 func create(template *x509.Certificate, issuer *authority, now time.Time) (tls.Certificate, error) {
-	key, err := mldsa.GenerateKey(mldsa.MLDSA87())
+	return createKeyed(template, issuer, now, mldsa.MLDSA87())
+}
+
+func createKeyed(template *x509.Certificate, issuer *authority, now time.Time, parameters mldsa.Parameters) (tls.Certificate, error) {
+	key, err := mldsa.GenerateKey(parameters)
 	if err != nil {
 		return tls.Certificate{}, fmt.Errorf("conformance: a key: %w", err)
 	}
