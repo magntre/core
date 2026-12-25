@@ -1,6 +1,6 @@
 # 0012: What a target refuses, and which fetches it counts
 
-Status: accepted (2026-12-25)
+Status: accepted (2026-12-25), partly superseded by 0013 (where a target refuses a certificate)
 
 ## Context
 
