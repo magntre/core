@@ -375,6 +375,32 @@ docker run --rm -v <directory>:/etc/magntre-core:ro magntre-core \
 docker run --rm -i magntre-core secret-digest < secret
 ```
 
+## Resource needs
+
+Measured in a container, with the core held to one CPU of an Intel i7-10700K
+(x86-64) and callers that use secrets: 256 connections and up to 2,048 tokens
+asked for at once, for ten seconds at each step. One run had a file of one target
+and three callers, another 50 targets and 1,000 callers. Their memory differed by
+a few MiB. Take the figures as sizes, not as promises.
+
+| | |
+|---|---|
+| Binary | about 13 MB |
+| Memory, just started | under 20 MiB |
+| Memory, 256 idle connections | about 40 MiB |
+| Memory, minting without pause | at most 64 MiB |
+| CPU for one token | 1 to 2 ms |
+| Tokens a second | 550 to 850 |
+| CPU for a new connection and one token | 3 to 5 ms |
+
+A limit of 128 MiB of memory and one CPU leaves room for a small system.
+
+The core writes no file. Its disk need is the log: each token is one line of
+about 200 bytes in the same test, more with long names. So 10 tokens a second are
+about 170 MB a day, and 850 a second about 15 GB, which the limits in
+[Running in a container](#running-in-a-container) keep for under an hour. Send
+the log elsewhere if you need it for longer.
+
 ## Upgrading and going back
 
 There are no releases yet: a version of the core is a commit. Tag each image you
